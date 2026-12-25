@@ -1,6 +1,6 @@
 # 🍄 GitCanopy: The Agentic Git Workstation
 
-> **Zyrelyx Global AI Hackathon submission — v1.4.0**
+> **Zyrelyx Global AI Hackathon submission — v1.4.1**
 > Repository: https://github.com/TainYanTun/GitCanopy · Releases: https://github.com/TainYanTun/GitCanopy/releases
 > Walkthrough video: included in the Devpost submission.
 
@@ -47,6 +47,7 @@ GitCanopy is a high-performance, minimalist desktop Git client (Electron + React
 ### Error handling & edge cases
 - **Agent loop:** capped at 5 tool steps; final no-tools turn guarantees a summary; tool failures are recorded as `FAILED` steps and returned to the model as feedback so it can recover.
 - **Model failures:** if the LLM fails mid-turn, the last tool result is summarized or shown raw with a notice — results are never silently lost.
+- **Actionable AI errors:** one-shot AI features (AI Insight, review, audit, commit message, conflict resolution) surface the provider's actual HTTP error instead of placeholder text; Gemini text extraction joins all non-thought parts so reasoning models work correctly.
 - **Timeouts & cancellation:** MCP handshake/discovery 30s, tool calls 45s, AI HTTP 120s; `AbortSignal` cancellation propagates through HTTP requests and is checked between loop steps.
 - **Missing context:** if a tool requires a GitLab project ID/path and none is configured, Mycelia asks for it instead of calling with incomplete arguments.
 - **MCP lifecycle:** saving/clearing GitLab credentials reconnects/disconnects the server; replacing a server terminates the previous process cleanly and ignores stale exit events.
@@ -68,7 +69,7 @@ bun test
 bun run type-check
 bun run lint:js
 ```
-The Bun unit suite (48 tests) covers settings validation (window state, credentials, models), AI request retries/timeouts/cancellation and Gemini/OpenAI/Claude agent cycles, MCP tool registry collisions/timeouts/schema cleaning, the bounded agent loop and step trace, direct `@tool` parsing, raw Git command whitelisting, commit/branch classification, and per-repository chat-history persistence — with no Electron runtime required.
+The Bun unit suite (56 tests) covers settings validation (window state, credentials, models), AI request retries/timeouts/cancellation and Gemini/OpenAI/Claude agent cycles, MCP tool registry collisions/timeouts/schema cleaning, the bounded agent loop and step trace, direct `@tool` parsing, raw Git command whitelisting, commit/branch classification, and per-repository chat-history persistence — with no Electron runtime required.
 
 ## 🚀 Challenges we ran into
 - **Agentic reliability:** getting tool parameters right (e.g., GitLab project IDs vs paths), handling tool errors gracefully, and preventing infinite tool loops without losing the user's answer. We solved this with explicit project-context injection into schema-declared fields, error feedback as tool results, a 5-step cap, and a forced final no-tools turn.
@@ -80,7 +81,7 @@ The Bun unit suite (48 tests) covers settings validation (window state, credenti
 - **Beyond the chatbot:** Mycelia executes real GitLab workflows through MCP, shows every step it took, and degrades gracefully when the model or a tool fails.
 - **Stateful and inspectable:** persisted per-repository conversations with step traces make the agent's behavior auditable across restarts.
 - **A unified aesthetic:** a Zed-inspired, information-dense UI that keeps the commit DAG legible at high frame rates.
-- **Honest engineering:** 48 runnable unit tests, strict TypeScript, and documentation aligned with what is actually shipped.
+- **Honest engineering:** 56 runnable unit tests, strict TypeScript, and documentation aligned with what is actually shipped.
 
 ## 🧠 What we learned
 The future of developer tools is **agentic integration** rather than "adding AI." MCP makes GitCanopy extensible: today the built-in integration is GitLab, and the same service layer can host additional stdio MCP servers. We also learned that reliability — bounded loops, timeouts, cancellation, persisted state, and visible traces — matters as much as the model's intelligence.
@@ -91,7 +92,7 @@ The future of developer tools is **agentic integration** rather than "adding AI.
 - **Collaborative Mycelia:** share project-specific agent prompts and workflows across a team.
 - **UI-configurable MCP servers:** expose the existing stdio MCP service layer for additional servers beyond GitLab.
 
-### Known limitations (v1.4.0)
+### Known limitations (v1.4.1)
 - Mycelia is a **single agent** with a bounded multi-step tool loop, not a multi-agent system.
 - Visual interactive rebase is **planned, not shipped** (only rebase-in-progress detection/status exists).
 - Only the built-in GitLab MCP server is configurable from the UI; additional stdio servers are supported by the service layer but not yet exposed in Settings.

@@ -2,6 +2,20 @@
 
 This document tracks the features and fixes implemented in the GitCanopy codebase.
 
+## [2026-12-25] - AI Insight Error Reporting & Response Parsing (v1.4.1)
+
+### Fixes
+
+- **Root cause of "No explanation.":** `AiService.explainDiff` ignored non-OK HTTP responses and only read the first Gemini content part. Any API error (invalid key, quota, unknown model, safety block) or a leading reasoning part produced a misleading placeholder.
+- **Centralized provider text requests:** Added helpers for HTTP error extraction, Gemini/OpenAI/Claude text extraction, empty/blocked response descriptions, and a shared `generateText` request path.
+- **Refactored one-shot AI methods:** `explainDiff`, `reviewCode`, `auditSecurity`, `decorateToolOutput`, commit message helpers, `resolveConflictWithAi`, `getTeamPulse`, `translateNaturalLanguageToGit`, `analyzeGitError`, and `summarizeAgentResult` now use the shared path. `runAgentCycle` uses the same extraction and error helpers.
+- **AI Insight UI:** Analyze is disabled until full commit details load; provider errors are displayed without Electron's IPC wrapper.
+- **Packaging fix:** Corrected `bun-types` in `package.json` back to `^1.3.14`.
+
+### Testing
+
+- Added tests for Gemini thought + multi-part responses, non-OK Gemini/OpenAI/Claude errors, blocked/empty responses, Claude non-text blocks, empty diff handling, review JSON parsing, and summarization through the shared path. Suite now has 56 tests.
+
 ## [2026-12-25] - Agent Loop Hardening & Verification (v1.4.0)
 
 ### Features

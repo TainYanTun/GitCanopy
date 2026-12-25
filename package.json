@@ -1,6 +1,6 @@
 {
   "name": "gitcanopy",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Electron-based Git visualizer that displays commit history as an interactive graph with semantic coloring, Stable graphs and high FPS virtualized rendering",
   "main": "dist/main/main/main.js",
   "homepage": "./",
@@ -49,7 +49,7 @@
     "@typescript-eslint/parser": "^6.21.0",
     "@vitejs/plugin-react": "^4.7.0",
     "autoprefixer": "^10.5.0",
-    "bun-types": "^1.4.04",
+    "bun-types": "^1.3.14",
     "concurrently": "^8.2.2",
     "electron": "^27.3.11",
     "electron-builder": "^24.13.3",

@@ -49,6 +49,15 @@ function wait(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+interface TextRequestOptions {
+  geminiGenerationConfig?: Record<string, any>;
+  openAiResponseFormat?: Record<string, any>;
+  claudeMaxTokens?: number;
+  signal?: AbortSignal;
+  retries?: number;
+  timeoutMs?: number;
+}
+
 interface GeneratedMessage {
   summary: string;
   description: string;
@@ -173,6 +182,174 @@ export class AiService {
   }
 
 
+  private providerLabel(provider: AiProvider): string {
+    if (provider === 'openai') return 'OpenAI';
+    if (provider === 'claude') return 'Claude';
+    return 'Gemini';
+  }
+
+  private async extractErrorDetail(response: any): Promise<string> {
+    try {
+      const raw = typeof response.text === 'function' ? await response.text() : '';
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw);
+          const message = parsed?.error?.message ?? parsed?.message ?? parsed?.detail;
+          if (typeof message === 'string' && message.trim()) return message.trim();
+          if (message !== undefined) return JSON.stringify(message);
+          return raw.slice(0, 500);
+        } catch {
+          return raw.slice(0, 500);
+        }
+      }
+    } catch {
+      // Fall through to status text
+    }
+    return response.statusText || `HTTP ${response.status}`;
+  }
+
+  private extractGeminiText(data: any): string {
+    const parts: any[] = data?.candidates?.[0]?.content?.parts || [];
+    return parts
+      .filter((part) => part && typeof part.text === 'string' && !part.thought)
+      .map((part) => part.text)
+      .join('\n')
+      .trim();
+  }
+
+  private extractOpenAiText(data: any): string {
+    const content = data?.choices?.[0]?.message?.content;
+    if (typeof content === 'string') return content.trim();
+    if (Array.isArray(content)) {
+      return content
+        .map((part: any) => (typeof part === 'string' ? part : part?.text || ''))
+        .join('')
+        .trim();
+    }
+    return '';
+  }
+
+  private extractClaudeText(data: any): string {
+    const blocks: any[] = data?.content || [];
+    return blocks
+      .filter((block) => block?.type === 'text' && typeof block.text === 'string')
+      .map((block) => block.text)
+      .join('\n')
+      .trim();
+  }
+
+  private describeEmptyResponse(data: any, provider: AiProvider): string {
+    const label = this.providerLabel(provider);
+    const reason =
+      provider === 'gemini'
+        ? data?.promptFeedback?.blockReason || data?.candidates?.[0]?.finishReason
+        : provider === 'openai'
+          ? data?.choices?.[0]?.finish_reason
+          : data?.stop_reason;
+    const normalReasons = new Set(['STOP', 'stop', 'end_turn', 'tool_use', 'function_call']);
+    if (reason && !normalReasons.has(reason)) {
+      return `${label} returned no text (reason: ${reason}).`;
+    }
+    return `${label} returned an empty response.`;
+  }
+
+  /**
+   * Centralized one-shot text request for all providers. Surfaces API errors
+   * (non-2xx) and blocked/empty responses instead of returning placeholder text.
+   */
+  private async generateText(
+    prompt: string,
+    apiKey: string,
+    provider: AiProvider,
+    model?: string,
+    options: TextRequestOptions = {},
+  ): Promise<string> {
+    const retries = options.retries ?? 3;
+    const timeoutMs = options.timeoutMs ?? 120000;
+    let response: any;
+
+    if (provider === 'gemini') {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${this.normalizeModel(model)}:generateContent?key=${apiKey}`;
+      const body: any = { contents: [{ parts: [{ text: prompt }] }] };
+      if (options.geminiGenerationConfig) {
+        body.generationConfig = options.geminiGenerationConfig;
+      }
+      response = await this.fetchWithRetry(
+        url,
+        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) },
+        retries,
+        1000,
+        timeoutMs,
+        options.signal,
+      );
+    } else if (provider === 'openai') {
+      const body: any = { model: model || 'gpt-4o', messages: [{ role: 'user', content: prompt }] };
+      if (options.openAiResponseFormat) {
+        body.response_format = options.openAiResponseFormat;
+      }
+      response = await this.fetchWithRetry(
+        'https://api.openai.com/v1/chat/completions',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
+          body: JSON.stringify(body),
+        },
+        retries,
+        1000,
+        timeoutMs,
+        options.signal,
+      );
+    } else if (provider === 'claude') {
+      response = await this.fetchWithRetry(
+        'https://api.anthropic.com/v1/messages',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-api-key': apiKey,
+            'anthropic-version': '2023-06-01',
+          },
+          body: JSON.stringify({
+            model: model || 'claude-3-5-sonnet-latest',
+            max_tokens: options.claudeMaxTokens ?? 2048,
+            messages: [{ role: 'user', content: prompt }],
+          }),
+        },
+        retries,
+        1000,
+        timeoutMs,
+        options.signal,
+      );
+    } else {
+      throw new Error(`Provider ${provider} not supported.`);
+    }
+
+    const label = this.providerLabel(provider);
+    if (!response.ok) {
+      const detail = await this.extractErrorDetail(response);
+      throw new Error(`${label} Error (${response.status}): ${detail}`);
+    }
+
+    let data: any;
+    try {
+      data = await response.json();
+    } catch {
+      throw new Error(`${label} returned an invalid JSON response.`);
+    }
+
+    const text =
+      provider === 'gemini'
+        ? this.extractGeminiText(data)
+        : provider === 'openai'
+          ? this.extractOpenAiText(data)
+          : this.extractClaudeText(data);
+
+    if (!text) {
+      throw new Error(this.describeEmptyResponse(data, provider));
+    }
+    return text;
+  }
+
   async reviewCode(
     diff: string,
     apiKey: string,
@@ -180,9 +357,9 @@ export class AiService {
     model?: string
   ): Promise<CodeReviewResult> {
     if (!diff || !diff.trim()) throw new Error("Diff is empty.");
-    
+
     const cleanDiff = this.filterDiff(diff);
-    
+
     const prompt = `
 You are a strict Senior Software Engineer performing a quality review.
 Analyze the following git diff for architectural integrity, logical bugs, performance bottlenecks, and adherence to clean code principles.
@@ -207,46 +384,11 @@ Diff:
 ${cleanDiff}
 `;
 
-    let content = "";
-
-    if (provider === 'gemini') {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${this.normalizeModel(model)}:generateContent?key=${apiKey}`;
-      const response = await this.fetchWithRetry(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: { responseMimeType: "application/json" }
-        }),
-      }, 3, 1000, 120000);
-      const data = await response.json();
-      content = data.candidates?.[0]?.content?.parts?.[0]?.text;
-    } else if (provider === 'openai') {
-      const response = await this.fetchWithRetry('https://api.openai.com/v1/chat/completions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
-        body: JSON.stringify({
-          model: model || 'gpt-4o',
-          messages: [{ role: 'user', content: prompt }],
-          response_format: { type: 'json_object' }
-        }),
-      }, 3, 1000, 120000);
-      const data = await response.json();
-      content = data.choices[0].message.content;
-    } else if (provider === 'claude') {
-      const response = await this.fetchWithRetry('https://api.anthropic.com/v1/messages', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
-        body: JSON.stringify({
-          model: model || 'claude-3-5-sonnet-latest',
-          max_tokens: 4096,
-          messages: [{ role: 'user', content: prompt }]
-        }),
-      }, 3, 1000, 120000);
-      const data = await response.json();
-      content = data.content[0].text;
-    }
-
+    const content = await this.generateText(prompt, apiKey, provider, model, {
+      geminiGenerationConfig: { responseMimeType: "application/json" },
+      openAiResponseFormat: { type: "json_object" },
+      claudeMaxTokens: 4096,
+    });
     return this.extractJson(content);
   }
 
@@ -275,14 +417,7 @@ Rules:
 `;
 
     if (provider === 'gemini') {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${this.normalizeModel(model)}:generateContent?key=${apiKey}`;
-      const response = await this.fetchWithRetry(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
-      });
-      const data = await response.json();
-      return data.candidates?.[0]?.content?.parts?.[0]?.text || "Failed to decorate output.";
+      return this.generateText(prompt, apiKey, provider, model);
     }
     // Fallback for others...
     return "Output decoration only supported for Gemini currently.";
@@ -295,14 +430,14 @@ Rules:
     model?: string
   ): Promise<SecurityAuditResult> {
     if (!diff || !diff.trim()) throw new Error("Diff is empty.");
-    
+
     const cleanDiff = this.filterDiff(diff);
-    
+
     const prompt = `
 You are a highly paranoid Security Auditor and Automated Guard Agent.
 Analyze the following git diff EXCLUSIVELY for critical security risks and safety violations.
 
-IMPORTANT: Do NOT review general code logic, performance, or style (these are handled by a separate reviewer). Focus entirely on "safety" and preventing data leaks or attacks.
+IMPORTANT: Do NOT review general code logic, performance, or style (these are handled by a separate reviewer). Focus entirely on "safety" and preventing data leaks and attacks.
 
 Specifically look for:
 1. Hardcoded secrets (API keys, tokens, passwords).
@@ -331,46 +466,11 @@ Diff:
 ${cleanDiff}
 `;
 
-    let content = "";
-
-    if (provider === 'gemini') {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${this.normalizeModel(model)}:generateContent?key=${apiKey}`;
-      const response = await this.fetchWithRetry(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: { responseMimeType: "application/json" }
-        }),
-      }, 3, 1000, 120000);
-      const data = await response.json();
-      content = data.candidates?.[0]?.content?.parts?.[0]?.text;
-    } else if (provider === 'openai') {
-      const response = await this.fetchWithRetry('https://api.openai.com/v1/chat/completions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
-        body: JSON.stringify({
-          model: model || 'gpt-4o',
-          messages: [{ role: 'user', content: prompt }],
-          response_format: { type: 'json_object' }
-        }),
-      }, 3, 1000, 120000);
-      const data = await response.json();
-      content = data.choices[0].message.content;
-    } else if (provider === 'claude') {
-      const response = await this.fetchWithRetry('https://api.anthropic.com/v1/messages', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
-        body: JSON.stringify({
-          model: model || 'claude-3-5-sonnet-latest',
-          max_tokens: 4096,
-          messages: [{ role: 'user', content: prompt }]
-        }),
-      }, 3, 1000, 120000);
-      const data = await response.json();
-      content = data.content[0].text;
-    }
-
+    const content = await this.generateText(prompt, apiKey, provider, model, {
+      geminiGenerationConfig: { responseMimeType: "application/json" },
+      openAiResponseFormat: { type: "json_object" },
+      claudeMaxTokens: 4096,
+    });
     return this.extractJson(content);
   }
 
@@ -407,19 +507,11 @@ ${this.filterDiff(diff)}
   }
 
   private async generateWithGemini(prompt: string, apiKey: string, model: string): Promise<GeneratedMessage> {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${this.normalizeModel(model)}:generateContent?key=${apiKey}`;
     try {
-      const response = await this.fetchWithRetry(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: { responseMimeType: "application/json" }
-        }),
+      const content = await this.generateText(prompt, apiKey, 'gemini', model, {
+        geminiGenerationConfig: { responseMimeType: "application/json" },
+        timeoutMs: 60000,
       });
-      if (!response.ok) throw new Error(`Gemini API Error (${response.status}): ${await response.text()}`);
-      const data = await response.json();
-      const content = data.candidates?.[0]?.content?.parts?.[0]?.text;
       return this.parseJsonMessage(content);
     } catch (error) {
       logError("AiService", `Gemini failed: ${error}`);
@@ -428,23 +520,12 @@ ${this.filterDiff(diff)}
   }
 
   private async generateWithOpenAI(prompt: string, apiKey: string, model: string): Promise<GeneratedMessage> {
-    const url = 'https://api.openai.com/v1/chat/completions';
     try {
-      const response = await this.fetchWithRetry(url, {
-        method: 'POST',
-        headers: { 
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${apiKey}`
-        },
-        body: JSON.stringify({
-          model,
-          messages: [{ role: 'user', content: prompt }],
-          response_format: { type: 'json_object' }
-        }),
+      const content = await this.generateText(prompt, apiKey, 'openai', model, {
+        openAiResponseFormat: { type: "json_object" },
+        timeoutMs: 60000,
       });
-      if (!response.ok) throw new Error(`OpenAI API Error (${response.status}): ${await response.text()}`);
-      const data = await response.json();
-      return this.parseJsonMessage(data.choices[0].message.content);
+      return this.parseJsonMessage(content);
     } catch (error) {
       logError("AiService", `OpenAI failed: ${error}`);
       throw error;
@@ -452,24 +533,12 @@ ${this.filterDiff(diff)}
   }
 
   private async generateWithClaude(prompt: string, apiKey: string, model: string): Promise<GeneratedMessage> {
-    const url = 'https://api.anthropic.com/v1/messages';
     try {
-      const response = await this.fetchWithRetry(url, {
-        method: 'POST',
-        headers: { 
-          'Content-Type': 'application/json',
-          'x-api-key': apiKey,
-          'anthropic-version': '2023-06-01'
-        },
-        body: JSON.stringify({
-          model,
-          max_tokens: 1024,
-          messages: [{ role: 'user', content: prompt }]
-        }),
+      const content = await this.generateText(prompt, apiKey, 'claude', model, {
+        claudeMaxTokens: 1024,
+        timeoutMs: 60000,
       });
-      if (!response.ok) throw new Error(`Claude API Error (${response.status}): ${await response.text()}`);
-      const data = await response.json();
-      return this.parseJsonMessage(data.content[0].text);
+      return this.parseJsonMessage(content);
     } catch (error) {
       logError("AiService", `Claude failed: ${error}`);
       throw error;
@@ -555,33 +624,7 @@ ${current}
 ${incoming}
 `;
 
-    if (provider === 'gemini') {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${this.normalizeModel(model)}:generateContent?key=${apiKey}`;
-      const response = await this.fetchWithRetry(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
-      });
-      const data = await response.json();
-      return this.cleanCode(data.candidates?.[0]?.content?.parts?.[0]?.text);
-    } else if (provider === 'openai') {
-      const response = await this.fetchWithRetry('https://api.openai.com/v1/chat/completions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
-        body: JSON.stringify({ model: model || 'gpt-4o', messages: [{ role: 'user', content: prompt }] }),
-      });
-      const data = await response.json();
-      return this.cleanCode(data.choices[0].message.content);
-    } else if (provider === 'claude') {
-      const response = await this.fetchWithRetry('https://api.anthropic.com/v1/messages', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
-        body: JSON.stringify({ model: model || 'claude-3-5-sonnet-latest', max_tokens: 2048, messages: [{ role: 'user', content: prompt }] }),
-      });
-      const data = await response.json();
-      return this.cleanCode(data.content[0].text);
-    }
-    throw new Error("Provider not supported");
+    return this.cleanCode(await this.generateText(prompt, apiKey, provider, model));
   }
 
   private cleanCode(content: string): string {
@@ -606,6 +649,8 @@ ${incoming}
     provider: 'gemini' | 'openai' | 'claude' = 'gemini',
     model?: string
   ): Promise<string> {
+    if (!diff || !diff.trim()) throw new Error("Diff is empty.");
+
     const prompt = `
 You are an expert technical lead. 
 Analyze the following git diff and provide a high-level explanation of WHAT changed and WHY.
@@ -616,33 +661,7 @@ Diff:
 ${diff.substring(0, 30000)}
 `;
 
-    if (provider === 'gemini') {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${this.normalizeModel(model)}:generateContent?key=${apiKey}`;
-      const response = await this.fetchWithRetry(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
-      }, 3, 1000, 120000);
-      const data = await response.json();
-      return data.candidates?.[0]?.content?.parts?.[0]?.text || "No explanation.";
-    } else if (provider === 'openai') {
-      const response = await this.fetchWithRetry('https://api.openai.com/v1/chat/completions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
-        body: JSON.stringify({ model: model || 'gpt-4o', messages: [{ role: 'user', content: prompt }] }),
-      }, 3, 1000, 120000);
-      const data = await response.json();
-      return data.choices[0].message.content;
-    } else if (provider === 'claude') {
-      const response = await this.fetchWithRetry('https://api.anthropic.com/v1/messages', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
-        body: JSON.stringify({ model: model || 'claude-3-5-sonnet-latest', max_tokens: 2048, messages: [{ role: 'user', content: prompt }] }),
-      }, 3, 1000, 120000);
-      const data = await response.json();
-      return data.content[0].text;
-    }
-    throw new Error("Provider not supported");
+    return this.generateText(prompt, apiKey, provider, model);
   }
 
   async getTeamPulse(
@@ -661,33 +680,7 @@ Team Stats:
 ${JSON.stringify(stats)}
 `;
 
-    if (provider === 'gemini') {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${this.normalizeModel(model)}:generateContent?key=${apiKey}`;
-      const response = await this.fetchWithRetry(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
-      });
-      const data = await response.json();
-      return data.candidates?.[0]?.content?.parts?.[0]?.text || "No summary available.";
-    } else if (provider === 'openai') {
-      const response = await this.fetchWithRetry('https://api.openai.com/v1/chat/completions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
-        body: JSON.stringify({ model: model || 'gpt-4o', messages: [{ role: 'user', content: prompt }] }),
-      });
-      const data = await response.json();
-      return data.choices[0].message.content;
-    } else if (provider === 'claude') {
-      const response = await this.fetchWithRetry('https://api.anthropic.com/v1/messages', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
-        body: JSON.stringify({ model: model || 'claude-3-5-sonnet-latest', max_tokens: 1024, messages: [{ role: 'user', content: prompt }] }),
-      });
-      const data = await response.json();
-      return data.content[0].text;
-    }
-    throw new Error("Provider not supported");
+    return this.generateText(prompt, apiKey, provider, model, { claudeMaxTokens: 1024 });
   }
 
   async translateNaturalLanguageToGit(
@@ -718,33 +711,7 @@ Request: "undo my last commit but keep changes"
 Response: git reset --soft HEAD~1
 `;
 
-    if (provider === 'gemini') {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${this.normalizeModel(model)}:generateContent?key=${apiKey}`;
-      const response = await this.fetchWithRetry(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
-      });
-      const data = await response.json();
-      return this.cleanCode(data.candidates?.[0]?.content?.parts?.[0]?.text || "NOT_A_GIT_COMMAND");
-    } else if (provider === 'openai') {
-      const response = await this.fetchWithRetry('https://api.openai.com/v1/chat/completions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
-        body: JSON.stringify({ model: model || 'gpt-4o', messages: [{ role: 'user', content: prompt }] }),
-      });
-      const data = await response.json();
-      return this.cleanCode(data.choices[0].message.content);
-    } else if (provider === 'claude') {
-      const response = await this.fetchWithRetry('https://api.anthropic.com/v1/messages', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
-        body: JSON.stringify({ model: model || 'claude-3-5-sonnet-latest', max_tokens: 1024, messages: [{ role: 'user', content: prompt }] }),
-      });
-      const data = await response.json();
-      return this.cleanCode(data.content[0].text);
-    }
-    throw new Error("Provider not supported");
+    return this.cleanCode(await this.generateText(prompt, apiKey, provider, model, { claudeMaxTokens: 1024 }));
   }
 
   async runAgentCycle(
@@ -815,14 +782,8 @@ Response: git reset --soft HEAD~1
       );
 
       if (!response.ok) {
-        let errorDetail = "";
-        try {
-          const data = await response.json();
-          errorDetail = data.error?.message || JSON.stringify(data);
-        } catch {
-          errorDetail = await response.text();
-        }
-        throw new Error(`Gemini Error (${response.status}): ${errorDetail}`);
+        const detail = await this.extractErrorDetail(response);
+        throw new Error(`Gemini Error (${response.status}): ${detail}`);
       }
       const data = await response.json();
       const parts: any[] = data.candidates?.[0]?.content?.parts || [];
@@ -835,11 +796,7 @@ Response: git reset --soft HEAD~1
           toolCall: { name: call.name, args: call.args || {} },
         };
       }
-      const text = parts
-        .map((part: any) => part?.text || "")
-        .filter(Boolean)
-        .join("\n");
-      return { message: text || "No response." };
+      return { message: this.extractGeminiText(data) || "No response." };
     }
 
     if (provider === 'openai') {
@@ -905,14 +862,8 @@ Response: git reset --soft HEAD~1
       );
 
       if (!response.ok) {
-        let errorDetail = "";
-        try {
-          const data = await response.json();
-          errorDetail = data.error?.message || JSON.stringify(data);
-        } catch {
-          errorDetail = await response.text();
-        }
-        throw new Error(`OpenAI Error (${response.status}): ${errorDetail}`);
+        const detail = await this.extractErrorDetail(response);
+        throw new Error(`OpenAI Error (${response.status}): ${detail}`);
       }
       const data = await response.json();
       const message = data.choices?.[0]?.message;
@@ -930,7 +881,7 @@ Response: git reset --soft HEAD~1
           toolCall: { name: tc.name, args: parsedArgs },
         };
       }
-      return { message: message?.content || "No response." };
+      return { message: this.extractOpenAiText(data) || "No response." };
     }
 
     if (provider === 'claude') {
@@ -1004,14 +955,8 @@ Response: git reset --soft HEAD~1
       );
 
       if (!response.ok) {
-        let errorDetail = "";
-        try {
-          const data = await response.json();
-          errorDetail = data.error?.message || JSON.stringify(data);
-        } catch {
-          errorDetail = await response.text();
-        }
-        throw new Error(`Claude Error (${response.status}): ${errorDetail}`);
+        const detail = await this.extractErrorDetail(response);
+        throw new Error(`Claude Error (${response.status}): ${detail}`);
       }
       const data = await response.json();
       const blocks: any[] = data.content || [];
@@ -1022,11 +967,7 @@ Response: git reset --soft HEAD~1
           toolCall: { name: toolUse.name, args: toolUse.input || {} },
         };
       }
-      const text = blocks
-        .filter((block: any) => block?.type === 'text')
-        .map((block: any) => block.text || "")
-        .join("\n");
-      return { message: text || "No response." };
+      return { message: this.extractClaudeText(data) || "No response." };
     }
 
     throw new Error(`Unsupported AI provider: ${provider}`);
@@ -1071,83 +1012,10 @@ Rules:
 4. Focus entirely on presenting the information requested by the user.
 `;
 
-    if (provider === 'gemini') {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${this.normalizeModel(model)}:generateContent?key=${apiKey}`;
-      const response = await this.fetchWithRetry(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: prompt }] }]
-        }),
-      }, 3, 1000, 120000, signal);
-      
-      if (!response.ok) {
-        let errorDetail = "";
-        try {
-          const data = await response.json();
-          errorDetail = data.error?.message || JSON.stringify(data);
-        } catch {
-          errorDetail = await response.text();
-        }
-        throw new Error(`Gemini Error (${response.status}): ${errorDetail}`);
-      }
-      
-      const data = await response.json();
-      return data.candidates?.[0]?.content?.parts?.[0]?.text || "No summary.";
+    if (provider !== 'gemini' && provider !== 'openai' && provider !== 'claude') {
+      return "Summary provider not supported.";
     }
-
-    if (provider === 'openai') {
-      const response = await this.fetchWithRetry('https://api.openai.com/v1/chat/completions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
-        body: JSON.stringify({
-          model: model || 'gpt-4o',
-          messages: [{ role: 'user', content: prompt }]
-        }),
-      }, 3, 1000, 120000, signal);
-      
-      if (!response.ok) {
-        let errorDetail = "";
-        try {
-          const data = await response.json();
-          errorDetail = data.error?.message || JSON.stringify(data);
-        } catch {
-          errorDetail = await response.text();
-        }
-        throw new Error(`OpenAI Error (${response.status}): ${errorDetail}`);
-      }
-      
-      const data = await response.json();
-      return data.choices[0].message.content;
-    }
-
-    if (provider === 'claude') {
-      const response = await this.fetchWithRetry('https://api.anthropic.com/v1/messages', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
-        body: JSON.stringify({
-          model: model || 'claude-3-5-sonnet-latest',
-          max_tokens: 2048,
-          messages: [{ role: 'user', content: prompt }]
-        }),
-      }, 3, 1000, 120000, signal);
-      
-      if (!response.ok) {
-        let errorDetail = "";
-        try {
-          const data = await response.json();
-          errorDetail = data.error?.message || JSON.stringify(data);
-        } catch {
-          errorDetail = await response.text();
-        }
-        throw new Error(`Claude Error (${response.status}): ${errorDetail}`);
-      }
-      
-      const data = await response.json();
-      return data.content[0].text;
-    }
-
-    return "Summary provider not supported.";
+    return this.generateText(prompt, apiKey, provider, model, { signal });
   }
 
   async analyzeGitError(
@@ -1170,32 +1038,6 @@ Analyze this error and provide:
 Keep it concise and helpful. Use markdown.
 `;
 
-    if (provider === 'gemini') {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${this.normalizeModel(model)}:generateContent?key=${apiKey}`;
-      const response = await this.fetchWithRetry(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
-      });
-      const data = await response.json();
-      return data.candidates?.[0]?.content?.parts?.[0]?.text || "I couldn't analyze this error.";
-    } else if (provider === 'openai') {
-      const response = await this.fetchWithRetry('https://api.openai.com/v1/chat/completions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
-        body: JSON.stringify({ model: model || 'gpt-4o', messages: [{ role: 'user', content: prompt }] }),
-      });
-      const data = await response.json();
-      return data.choices[0].message.content;
-    } else if (provider === 'claude') {
-      const response = await this.fetchWithRetry('https://api.anthropic.com/v1/messages', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
-        body: JSON.stringify({ model: model || 'claude-3-5-sonnet-latest', max_tokens: 1024, messages: [{ role: 'user', content: prompt }] }),
-      });
-      const data = await response.json();
-      return data.content[0].text;
-    }
-    throw new Error("Provider not supported");
+    return this.generateText(prompt, apiKey, provider, model, { claudeMaxTokens: 1024 });
   }
 }

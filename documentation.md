@@ -38,7 +38,7 @@ Mycelia is built on the **Model Context Protocol**, an open standard that allows
 - **Guardrails:** MCP calls time out after 45 seconds by default (`GITCANOPY_MCP_TIMEOUT_MS` overrides this), AI requests time out after 120 seconds with retries/backoff on `429`/`503`, and the Stop control cancels an in-flight turn between steps or during a request.
 
 ### 2. GitLab Agent Integration
-Version 1.3.0 introduced native support for **GitLab**; v1.4.0 adds the bounded multi-step agent loop, persisted chat history, and resilience guardrails. By linking your account, Mycelia becomes your personal GitLab operator:
+Version 1.3.0 introduced native support for **GitLab**; v1.4.0 added the bounded multi-step agent loop, persisted chat history, and resilience guardrails. v1.4.1 improves AI error reporting and response parsing. By linking your account, Mycelia becomes your personal GitLab operator:
 - **Issue Management:** Query, create, and comment on issues without leaving the app.
 - **Merge Requests:** Inspect MR status, review changes, and manage approvals.
 - **CI/CD Control:** Trigger pipelines and monitor build status via natural language.
@@ -59,6 +59,7 @@ Access the Mycelia pane to engage in a context-aware dialogue.
 - **Agent loop limits:** At most 5 tool executions per user turn; the final turn disables tools so the model summarizes instead of looping indefinitely.
 - **Tool failures:** MCP tool errors are captured in the step trace and returned to the model as tool feedback so it can retry or explain the failure. If the model itself fails mid-turn, the last tool result is summarized (or shown raw) with a notice.
 - **Timeouts & retries:** MCP handshake/discovery requests time out after 30s; tool calls after 45s (`GITCANOPY_MCP_TIMEOUT_MS`). AI HTTP requests time out after 120s, retry on `429`/`503` with exponential backoff, and abort cleanly when the user presses Stop.
+- **Actionable AI errors:** One-shot AI features (AI Insight, code review, security audit, commit messages, conflict resolution, Git command translation, error analysis) check HTTP status and throw the provider's error message instead of showing placeholder text. Gemini responses join all non-thought text parts, so reasoning models are handled correctly.
 - **Missing context:** If a tool requires a GitLab project identifier and none is configured, Mycelia asks for it instead of calling the tool with incomplete arguments.
 - **Persistence safety:** Settings and chat history are validated before saving; chat history is written atomically (temp file + rename) and corrupt files fall back to an empty history rather than crashing.
 - **Local security:** API tokens are encrypted with Electron `safeStorage` where available. Raw Git commands are restricted to a subcommand whitelist with dangerous global flags (`-c`, `--config`, `--exec-path`, `--work-tree`, `--git-dir`) blocked. Repository paths must be explicitly allowed, and staging known sensitive files is blocked.
@@ -228,5 +229,5 @@ When a merge conflict occurs:
 ## 🎨 Philosophy
 GitCanopy is built on the principle of **"Developer First"** and prioritize speed and data density over decorative UI elements. Every pixel should serve a functional purpose.
 
-**Build Version:** 1.4.0 Stable
+**Build Version:** 1.4.1 Stable
 **Platform:** macOS / Windows / Linux

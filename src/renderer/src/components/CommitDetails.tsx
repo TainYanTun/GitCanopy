@@ -87,10 +87,12 @@ export const CommitDetails: React.FC<CommitDetailsProps> = ({
       setAiInsight(explanation);
     } catch (err: any) {
       console.error(err);
-      let msg = err.message || "Unknown error";
-      if (msg.includes("quota") || msg.includes("429")) {
+      let msg = err?.message || "Unknown error";
+      // Strip Electron's IPC wrapper so the provider error is readable
+      msg = msg.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, "");
+      if (msg.toLowerCase().includes("quota") || msg.includes("429")) {
         msg =
-          "Gemini API Quota Exceeded. Please check your plan/billing in Google AI Studio.";
+          "API quota exceeded. Please check your plan/billing in your AI provider dashboard.";
       }
       setAiInsight(`Error: ${msg}`);
     } finally {
@@ -247,7 +249,8 @@ export const CommitDetails: React.FC<CommitDetailsProps> = ({
             )}
             <button
               onClick={handleExplain}
-              disabled={isExplaining}
+              disabled={isExplaining || !fullCommitDetails}
+              title={!fullCommitDetails ? "Loading commit details..." : "Explain this commit with AI"}
               className="text-[9px] px-1.5 py-0.5 bg-zed-element dark:bg-zed-dark-element hover:bg-zed-border dark:hover:bg-zed-dark-border border border-zed-border dark:border-zed-dark-border rounded flex items-center gap-1 transition-colors disabled:opacity-50 shrink-0 font-medium"
             >
               {isExplaining ? (

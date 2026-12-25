@@ -255,3 +255,163 @@ describe("AiService.runAgentCycle", () => {
     await expect(pending).rejects.toThrow(/cancelled/i);
   });
 });
+
+describe("AiService one-shot text requests", () => {
+  const sampleDiff = "diff --git a/a.ts b/a.ts\n+const x = 1;";
+
+  test("explainDiff returns all non-thought Gemini text parts", async () => {
+    let capturedBody: any;
+    const fetchMock: FetchLike = async (_url, init) => {
+      capturedBody = JSON.parse(init.body);
+      return jsonResponse({
+        candidates: [
+          {
+            content: {
+              parts: [
+                { text: "internal reasoning", thought: true },
+                { text: "Adds the x constant." },
+                { text: "Risk: none." },
+              ],
+            },
+          },
+        ],
+      });
+    };
+    const service = new AiService(fetchMock);
+
+    const result = await service.explainDiff(sampleDiff, "gemini-key", "gemini", "gemini-2.5-flash");
+
+    expect(result).toBe("Adds the x constant.\nRisk: none.");
+    expect(capturedBody.contents[0].parts[0].text).toContain(sampleDiff);
+  });
+
+  test("explainDiff surfaces Gemini API errors instead of returning a placeholder", async () => {
+    let calls = 0;
+    const fetchMock: FetchLike = async () => {
+      calls += 1;
+      return jsonResponse({ error: { message: "API key not valid. Please pass a valid API key." } }, 400);
+    };
+    const service = new AiService(fetchMock);
+
+    await expect(
+      service.explainDiff(sampleDiff, "bad-key", "gemini", "gemini-2.5-flash"),
+    ).rejects.toThrow(/Gemini Error \(400\): API key not valid/);
+    expect(calls).toBe(1);
+  });
+
+  test("explainDiff surfaces OpenAI and Claude API errors", async () => {
+    const openAi = new AiService(async () =>
+      jsonResponse({ error: { message: "Incorrect API key provided" } }, 401),
+    );
+    await expect(openAi.explainDiff(sampleDiff, "bad-key", "openai")).rejects.toThrow(
+      /OpenAI Error \(401\): Incorrect API key provided/,
+    );
+
+    const claude = new AiService(async () =>
+      jsonResponse({ error: { message: "invalid x-api-key" } }, 401),
+    );
+    await expect(claude.explainDiff(sampleDiff, "bad-key", "claude")).rejects.toThrow(
+      /Claude Error \(401\): invalid x-api-key/,
+    );
+  });
+
+  test("explainDiff reports blocked or empty responses with the stop reason", async () => {
+    const blocked = new AiService(async () =>
+      jsonResponse({
+        candidates: [{ finishReason: "SAFETY", content: { parts: [] } }],
+      }),
+    );
+    await expect(blocked.explainDiff(sampleDiff, "key", "gemini")).rejects.toThrow(
+      /Gemini returned no text \(reason: SAFETY\)/,
+    );
+
+    const empty = new AiService(async () => jsonResponse({ candidates: [] }));
+    await expect(empty.explainDiff(sampleDiff, "key", "gemini")).rejects.toThrow(
+      /Gemini returned an empty response/,
+    );
+
+    const openAiEmpty = new AiService(async () => jsonResponse({ choices: [] }));
+    await expect(openAiEmpty.explainDiff(sampleDiff, "key", "openai")).rejects.toThrow(
+      /OpenAI returned an empty response/,
+    );
+  });
+
+  test("explainDiff supports OpenAI string and Claude text blocks", async () => {
+    const openAi = new AiService(async () =>
+      jsonResponse({ choices: [{ message: { content: "OpenAI explanation" } }] }),
+    );
+    expect(await openAi.explainDiff(sampleDiff, "key", "openai")).toBe("OpenAI explanation");
+
+    const claude = new AiService(async () =>
+      jsonResponse({
+        content: [
+          { type: "thinking", thinking: "ignored" },
+          { type: "text", text: "Claude explanation" },
+        ],
+      }),
+    );
+    expect(await claude.explainDiff(sampleDiff, "key", "claude")).toBe("Claude explanation");
+  });
+
+  test("explainDiff rejects an empty diff", async () => {
+    const service = new AiService(async () => jsonResponse({}));
+    await expect(service.explainDiff("   ", "key", "gemini")).rejects.toThrow(/Diff is empty/);
+  });
+
+  test("reviewCode still parses JSON and surfaces API failures", async () => {
+    const service = new AiService(async () =>
+      jsonResponse({
+        candidates: [
+          {
+            content: {
+              parts: [
+                {
+                  text: JSON.stringify({
+                    score: 90,
+                    summary: "Looks good",
+                    issues: [],
+                  }),
+                },
+              ],
+            },
+          },
+        ],
+      }),
+    );
+    const review = await service.reviewCode(sampleDiff, "key", "gemini");
+    expect(review.score).toBe(90);
+
+    const failing = new AiService(async () =>
+      jsonResponse({ error: { message: "model not found" } }, 404),
+    );
+    await expect(failing.reviewCode(sampleDiff, "key", "gemini", "missing-model")).rejects.toThrow(
+      /Gemini Error \(404\): model not found/,
+    );
+  });
+
+  test("summarizeAgentResult uses all Gemini text parts and propagates errors", async () => {
+    const service = new AiService(async () =>
+      jsonResponse({
+        candidates: [
+          {
+            content: {
+              parts: [
+                { text: "thought", thought: true },
+                { text: "## Summary" },
+              ],
+            },
+          },
+        ],
+      }),
+    );
+    const summary = await service.summarizeAgentResult("list issues", "list_issues", { items: [] }, "key", "gemini");
+    expect(summary).toBe("## Summary");
+
+    const failing = new AiService(async () =>
+      jsonResponse({ error: { message: "quota exceeded" } }, 429),
+    );
+    await expect(
+      failing.summarizeAgentResult("list issues", "list_issues", { items: [] }, "key", "gemini"),
+    ).rejects.toThrow(/Gemini Error \(429\): quota exceeded/);
+  });
+});

@@ -1,3 +1,13 @@
+## [1.4.1] - 2026-12-25
+
+### Fixes
+- **AI Insight no longer shows "No explanation." on failure:** `explainDiff` now checks the provider HTTP status and throws the real Gemini/OpenAI/Claude error instead of silently returning placeholder text.
+- **Gemini reasoning responses:** one-shot AI requests join all non-thought text parts, fixing empty responses from models that return reasoning parts first.
+- **Actionable errors across AI features:** review, security audit, commit messages, conflict resolution, team pulse, Git command translation, error analysis, and agent summarization now share a single provider request path with consistent error and empty-response handling.
+- **AI Insight UI:** the Analyze button stays disabled until commit details load, Electron IPC error prefixes are stripped, and the actual error is displayed in the insight panel.
+- Restore the correct `bun-types` range in `package.json`.
+- Expanded the unit suite to 56 tests, including AI error propagation and multi-part/thought response extraction.
+
 ## [1.4.0] - 2026-12-25
 
 ### Mycelia Agent Hardening
