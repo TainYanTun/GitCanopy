@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { validateSettings } from "./settings-validation";
 import { AppSettings } from "../../shared/types";
+import { DEFAULT_GEMINI_MODEL } from "../../shared/ai-models";
 
 describe("validateSettings", () => {
   test("persists valid window state", () => {
@@ -57,7 +58,7 @@ describe("validateSettings", () => {
       gitlabApiUrl: "https://gitlab.example.com",
       gitlabProjectId: "42",
       gitlabProjectPath: "group/project",
-      geminiModel: "gemini-3-flash",
+      geminiModel: "gemini-3.5-flash-lite",
       openaiModel: "gpt-4o",
       claudeModel: "claude-3-5-sonnet-latest",
       lastSeenVersion: "1.3.0",
@@ -72,10 +73,36 @@ describe("validateSettings", () => {
     expect(result.gitlabApiUrl).toBe("https://gitlab.example.com");
     expect(result.gitlabProjectId).toBe("42");
     expect(result.gitlabProjectPath).toBe("group/project");
-    expect(result.geminiModel).toBe("gemini-3-flash");
+    expect(result.geminiModel).toBe("gemini-3.5-flash-lite");
     expect(result.openaiModel).toBe("gpt-4o");
     expect(result.claudeModel).toBe("claude-3-5-sonnet-latest");
     expect(result.lastSeenVersion).toBe("1.3.0");
+  });
+
+  test("migrates retired Gemini models to the current default", () => {
+    for (const retired of [
+      "gemini-2.5-flash",
+      "gemini-2.5-pro",
+      "gemini-2.5-flash-lite",
+      "gemini-2.0-flash-exp",
+      "gemini-1.5-flash",
+      "gemini-1.5-pro",
+      "gemini-3-pro",
+      "gemini-3-flash",
+    ]) {
+      expect(validateSettings({ theme: "dark", geminiModel: retired }).geminiModel).toBe(
+        DEFAULT_GEMINI_MODEL,
+      );
+    }
+  });
+
+  test("keeps current and custom Gemini model IDs", () => {
+    expect(
+      validateSettings({ theme: "dark", geminiModel: "  gemini-3.5-flash  " }).geminiModel,
+    ).toBe("gemini-3.5-flash");
+    expect(
+      validateSettings({ theme: "dark", geminiModel: "gemini-custom-preview" }).geminiModel,
+    ).toBe("gemini-custom-preview");
   });
 
   test("drops unknown AI provider", () => {

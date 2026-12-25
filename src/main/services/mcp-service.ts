@@ -117,7 +117,7 @@ export class McpService extends EventEmitter {
           client.request('initialize', {
             protocolVersion: "2024-11-05",
             capabilities: {},
-            clientInfo: { name: "GitCanopy", version: "1.4.1" }
+            clientInfo: { name: "GitCanopy", version: "1.4.2" }
           }),
           MCP_HANDSHAKE_TIMEOUT_MS,
           `MCP initialize (${config.id})`,

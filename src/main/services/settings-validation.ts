@@ -1,4 +1,5 @@
 import { AppSettings, WindowState } from "../../shared/types";
+import { migrateGeminiModel } from "../../shared/ai-models";
 
 /**
  * Validates and normalizes persisted application settings.
@@ -69,7 +70,7 @@ export function validateSettings(settings: AppSettings): AppSettings {
 
   // Preserve AI Model selections
   if (settings.geminiModel && typeof settings.geminiModel === "string") {
-    validated.geminiModel = settings.geminiModel;
+    validated.geminiModel = migrateGeminiModel(settings.geminiModel);
   }
   if (settings.openaiModel && typeof settings.openaiModel === "string") {
     validated.openaiModel = settings.openaiModel;

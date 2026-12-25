@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { AiService, FetchLike } from "./ai-service";
+import { DEFAULT_GEMINI_MODEL } from "../../shared/ai-models";
 
 function jsonResponse(body: any, status = 200) {
   return {
@@ -26,11 +27,11 @@ describe("AiService model selection", () => {
   test("honors the configured Gemini model instead of downgrading it", () => {
     const service = new AiService();
     const normalize = (service as any).normalizeModel.bind(service);
-    expect(normalize("gemini-3-flash")).toBe("gemini-3-flash");
-    expect(normalize("gemini-3-pro")).toBe("gemini-3-pro");
-    expect(normalize("gemini-2.0-flash")).toBe("gemini-2.0-flash");
-    expect(normalize(undefined)).toBe("gemini-2.5-flash");
-    expect(normalize("   ")).toBe("gemini-2.5-flash");
+    expect(normalize("gemini-3.5-flash-lite")).toBe("gemini-3.5-flash-lite");
+    expect(normalize("gemini-3.5-flash")).toBe("gemini-3.5-flash");
+    expect(normalize("gemini-3-flash-preview")).toBe("gemini-3-flash-preview");
+    expect(normalize(undefined)).toBe(DEFAULT_GEMINI_MODEL);
+    expect(normalize("   ")).toBe(DEFAULT_GEMINI_MODEL);
   });
 });
 
@@ -100,6 +101,67 @@ describe("AiService.runAgentCycle", () => {
     });
     expect(functionResponsePart.parts[0].functionResponse.name).toBe("list_issues");
     expect(typeof functionResponsePart.parts[0].functionResponse.response.result).toBe("string");
+  });
+
+  test("Gemini: round-trips thoughtSignature from tool calls into the next turn", async () => {
+    const capturedBodies: any[] = [];
+    let callCount = 0;
+    const fetchMock: FetchLike = async (_url, init) => {
+      capturedBodies.push(JSON.parse(init.body));
+      callCount += 1;
+      if (callCount === 1) {
+        return jsonResponse({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    functionCall: { name: "list_issues", args: { project_id: "42" } },
+                    thoughtSignature: "sig-abc123",
+                  },
+                ],
+              },
+            },
+          ],
+        });
+      }
+      return jsonResponse({ candidates: [{ content: { parts: [{ text: "Done" }] } }] });
+    };
+    const service = new AiService(fetchMock);
+
+    const first = await service.runAgentCycle(
+      "show issues",
+      declarations,
+      "key",
+      "gemini",
+      DEFAULT_GEMINI_MODEL,
+    );
+    expect(first.toolCall).toEqual({
+      name: "list_issues",
+      args: { project_id: "42" },
+      thoughtSignature: "sig-abc123",
+    });
+
+    const second = await service.runAgentCycle(
+      "show issues",
+      declarations,
+      "key",
+      "gemini",
+      DEFAULT_GEMINI_MODEL,
+      {
+        toolExchanges: [
+          {
+            toolName: "list_issues",
+            args: first.toolCall!.args,
+            result: { items: [] },
+            thoughtSignature: first.toolCall!.thoughtSignature,
+          },
+        ],
+      },
+    );
+    expect(second.message).toBe("Done");
+    const replayedCall = capturedBodies[1].contents.find((c: any) => c.parts?.[0]?.functionCall);
+    expect(replayedCall.parts[0].thoughtSignature).toBe("sig-abc123");
   });
 
   test("Gemini: allowTools=false omits tool declarations for the final turn", async () => {
@@ -386,6 +448,9 @@ describe("AiService one-shot text requests", () => {
     );
     await expect(failing.reviewCode(sampleDiff, "key", "gemini", "missing-model")).rejects.toThrow(
       /Gemini Error \(404\): model not found/,
+    );
+    await expect(failing.reviewCode(sampleDiff, "key", "gemini", "missing-model")).rejects.toThrow(
+      /Settings → AI Assistant/,
     );
   });
 

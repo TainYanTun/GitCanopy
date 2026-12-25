@@ -2,6 +2,7 @@ import fetch from 'node-fetch';
 import { logError } from './logger-service';
 import { LRUCache } from 'lru-cache';
 import { ChatMessage } from '../../shared/types';
+import { DEFAULT_GEMINI_MODEL } from '../../shared/ai-models';
 
 export type AiProvider = 'gemini' | 'openai' | 'claude';
 
@@ -9,6 +10,8 @@ export interface AgentToolExchange {
   toolName: string;
   args: any;
   result: any;
+  /** Gemini 3+ requires the model's thought signature to be replayed with the tool call. */
+  thoughtSignature?: string;
 }
 
 export interface AgentCycleOptions {
@@ -178,7 +181,17 @@ export class AiService {
 
   private normalizeModel(model?: string): string {
     // Honor the model selected in Settings; fall back to the default when unset.
-    return model && model.trim() ? model.trim() : 'gemini-2.5-flash';
+    return model && model.trim() ? model.trim() : DEFAULT_GEMINI_MODEL;
+  }
+
+  /** Builds a consistent, actionable provider error message. */
+  private formatHttpError(provider: AiProvider, status: number, detail: string): string {
+    const label = this.providerLabel(provider);
+    let message = `${label} Error (${status}): ${detail}`;
+    if (provider === 'gemini' && status === 404 && !/settings/i.test(detail)) {
+      message += ` Hint: choose a current Gemini model in Settings → AI Assistant (recommended: ${DEFAULT_GEMINI_MODEL}).`;
+    }
+    return message;
   }
 
 
@@ -327,7 +340,7 @@ export class AiService {
     const label = this.providerLabel(provider);
     if (!response.ok) {
       const detail = await this.extractErrorDetail(response);
-      throw new Error(`${label} Error (${response.status}): ${detail}`);
+      throw new Error(this.formatHttpError(provider, response.status, detail));
     }
 
     let data: any;
@@ -721,7 +734,7 @@ Response: git reset --soft HEAD~1
     provider: AiProvider = 'gemini',
     model?: string,
     options: AgentCycleOptions = {},
-  ): Promise<{ message: string; toolCall?: { name: string; args: any } }> {
+  ): Promise<{ message: string; toolCall?: { name: string; args: any; thoughtSignature?: string } }> {
     const { context, history, toolExchanges = [], allowTools = true, signal } = options;
     const systemPrompt = this.buildSystemPrompt(context);
     const usableTools = allowTools ? toolDeclarations || [] : [];
@@ -738,10 +751,13 @@ Response: git reset --soft HEAD~1
       contents.push({ role: 'user', parts: [{ text: userPrompt }] });
 
       for (const exchange of toolExchanges) {
-        contents.push({
-          role: 'model',
-          parts: [{ functionCall: { name: exchange.toolName, args: exchange.args || {} } }],
-        });
+        const functionCallPart: any = {
+          functionCall: { name: exchange.toolName, args: exchange.args || {} },
+        };
+        if (exchange.thoughtSignature) {
+          functionCallPart.thoughtSignature = exchange.thoughtSignature;
+        }
+        contents.push({ role: 'model', parts: [functionCallPart] });
         let responseValue: any;
         try {
           const parsed =
@@ -783,7 +799,7 @@ Response: git reset --soft HEAD~1
 
       if (!response.ok) {
         const detail = await this.extractErrorDetail(response);
-        throw new Error(`Gemini Error (${response.status}): ${detail}`);
+        throw new Error(this.formatHttpError('gemini', response.status, detail));
       }
       const data = await response.json();
       const parts: any[] = data.candidates?.[0]?.content?.parts || [];
@@ -793,7 +809,13 @@ Response: git reset --soft HEAD~1
         const call = functionPart.functionCall;
         return {
           message: "Calling tool...",
-          toolCall: { name: call.name, args: call.args || {} },
+          toolCall: {
+            name: call.name,
+            args: call.args || {},
+            ...(functionPart.thoughtSignature
+              ? { thoughtSignature: functionPart.thoughtSignature }
+              : {}),
+          },
         };
       }
       return { message: this.extractGeminiText(data) || "No response." };
@@ -863,7 +885,7 @@ Response: git reset --soft HEAD~1
 
       if (!response.ok) {
         const detail = await this.extractErrorDetail(response);
-        throw new Error(`OpenAI Error (${response.status}): ${detail}`);
+        throw new Error(this.formatHttpError('openai', response.status, detail));
       }
       const data = await response.json();
       const message = data.choices?.[0]?.message;
@@ -956,7 +978,7 @@ Response: git reset --soft HEAD~1
 
       if (!response.ok) {
         const detail = await this.extractErrorDetail(response);
-        throw new Error(`Claude Error (${response.status}): ${detail}`);
+        throw new Error(this.formatHttpError('claude', response.status, detail));
       }
       const data = await response.json();
       const blocks: any[] = data.content || [];

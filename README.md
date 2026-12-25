@@ -7,7 +7,7 @@
 **Stop managing Git. Start engineering.** 
 GitCanopy combines high-performance visualization with a cognitive AI engine to automate commit hygiene, resolve complex conflicts, and audit code quality in real-time.
 
-[![Version](https://img.shields.io/badge/version-1.4.1_Stable-1f2937?style=flat&logo=git)](https://github.com/TainYanTun/GitCanopy/releases)
+[![Version](https://img.shields.io/badge/version-1.4.2_Stable-1f2937?style=flat&logo=git)](https://github.com/TainYanTun/GitCanopy/releases)
 [![AI Engine](https://img.shields.io/badge/AI-Gemini%20%7C%20OpenAI%20%7C%20Claude-7c3aed?style=flat)](documentation.md)
 [![Build](https://img.shields.io/badge/build-passing-success?style=flat)](https://github.com/TainYanTun/GitCanopy/actions)
 [![License](https://img.shields.io/badge/license-MIT-blue?style=flat)](LICENSE)
@@ -143,7 +143,7 @@ graph TD
 
 ### 🍄 Mycelia & MCP (Model Context Protocol)
 
-GitCanopy v1.3.0 introduced **Mycelia**, an agentic core built on the [Model Context Protocol](https://modelcontextprotocol.io). v1.4.0 hardened the agent loop and state layer; v1.4.1 makes AI Insight and other one-shot AI features surface real provider errors and handle multi-part Gemini responses.
+GitCanopy v1.3.0 introduced **Mycelia**, an agentic core built on the [Model Context Protocol](https://modelcontextprotocol.io). v1.4.0 hardened the agent loop and state layer; v1.4.1 made one-shot AI features surface real provider errors and handle multi-part Gemini responses; v1.4.2 updates the default Gemini model, migrates retired saved models, and replays Gemini 3 thought signatures in multi-step tool calls.
 
 - **Native GitLab Integration:** Link your GitLab account to manage issues, merge requests, and pipelines directly from the Mycelia agent pane.
 - **Bounded Multi-Step Reasoning:** For natural-language requests, Mycelia runs a bounded tool loop (up to **5 tool steps per turn**). Each tool result is fed back to the model so it can decide the next step, and the run ends with a final answer that cannot call further tools. Works with Gemini, OpenAI, and Claude.

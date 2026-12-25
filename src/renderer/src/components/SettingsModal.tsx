@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { AppSettings } from "@shared/types";
+import { DEFAULT_GEMINI_MODEL, GEMINI_MODEL_OPTIONS } from "@shared/ai-models";
 import {
   CloseOutlined,
   SaveOutlined,
@@ -226,19 +227,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ visible, onClose, 
                       <div className="space-y-4 animate-in fade-in slide-in-from-top-1">
                         <div className="space-y-1">
                           <label className="text-xs font-bold opacity-70">Gemini Model</label>
-                          <select
-                            value={settings.geminiModel || 'gemini-2.5-flash'}
+                          <input
+                            list="gemini-model-options"
+                            value={settings.geminiModel || DEFAULT_GEMINI_MODEL}
                             onChange={(e) => setSettings({ ...settings, geminiModel: e.target.value })}
+                            placeholder={DEFAULT_GEMINI_MODEL}
+                            spellCheck={false}
                             className="w-full bg-zed-bg dark:bg-zed-dark-bg border border-zed-border dark:border-zed-dark-border rounded px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-zed-accent dark:text-zed-dark-text"
-                          >
-                            <option value="gemini-3-flash">Gemini 3 Flash</option>
-                            <option value="gemini-3-pro">Gemini 3 Pro</option>
-                            <option value="gemini-2.5-flash">Gemini 2.5 Flash</option>
-                            <option value="gemini-2.5-pro">Gemini 2.5 Pro</option>
-                            <option value="gemini-2.0-flash-exp">Gemini 2.0 Flash (Experimental)</option>
-                            <option value="gemini-1.5-flash">Gemini 1.5 Flash</option>
-                            <option value="gemini-1.5-pro">Gemini 1.5 Pro</option>
-                          </select>
+                          />
+                          <datalist id="gemini-model-options">
+                            {GEMINI_MODEL_OPTIONS.map((option) => (
+                              <option key={option.id} value={option.id} label={option.label} />
+                            ))}
+                          </datalist>
+                          <p className="text-[10px] text-zed-muted">
+                            Pick a current model or enter any Gemini model ID. Retired models (such as Gemini 2.5) are no longer available to new API keys.
+                          </p>
                         </div>
                         <div className="space-y-1">
                           <label className="text-xs font-bold opacity-70">Gemini API Key</label>

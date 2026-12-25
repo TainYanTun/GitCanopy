@@ -5,13 +5,14 @@ import { AppSettings } from '../../shared/types';
 import { getAppDataPath, safeJsonParse } from '../utils';
 import { logError } from './logger-service';
 import { validateSettings } from './settings-validation';
+import { DEFAULT_GEMINI_MODEL, migrateGeminiModel } from '../../shared/ai-models';
 
 export class SettingsService {
   private settingsPath: string;
   private defaultSettings: AppSettings = {
     theme: 'system',
     recentRepositories: [],
-    geminiModel: 'gemini-2.5-flash',
+    geminiModel: DEFAULT_GEMINI_MODEL,
   };
 
   constructor() {
@@ -30,6 +31,11 @@ export class SettingsService {
 
       // Merge with defaults to ensure all properties exist
       const mergedSettings = { ...this.defaultSettings, ...settings };
+
+      // Migrate retired Gemini models saved by older versions
+      if (mergedSettings.geminiModel) {
+        mergedSettings.geminiModel = migrateGeminiModel(mergedSettings.geminiModel);
+      }
 
       // Decrypt tokens if they exist and are encrypted
       if (mergedSettings.githubToken && typeof mergedSettings.githubToken === 'string') {

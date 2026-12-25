@@ -38,7 +38,7 @@ Mycelia is built on the **Model Context Protocol**, an open standard that allows
 - **Guardrails:** MCP calls time out after 45 seconds by default (`GITCANOPY_MCP_TIMEOUT_MS` overrides this), AI requests time out after 120 seconds with retries/backoff on `429`/`503`, and the Stop control cancels an in-flight turn between steps or during a request.
 
 ### 2. GitLab Agent Integration
-Version 1.3.0 introduced native support for **GitLab**; v1.4.0 added the bounded multi-step agent loop, persisted chat history, and resilience guardrails. v1.4.1 improves AI error reporting and response parsing. By linking your account, Mycelia becomes your personal GitLab operator:
+Version 1.3.0 introduced native support for **GitLab**; v1.4.0 added the bounded multi-step agent loop, persisted chat history, and resilience guardrails. v1.4.1 improved AI error reporting and response parsing; v1.4.2 updates the Gemini model catalog and Gemini 3 tool-call handling. By linking your account, Mycelia becomes your personal GitLab operator:
 - **Issue Management:** Query, create, and comment on issues without leaving the app.
 - **Merge Requests:** Inspect MR status, review changes, and manage approvals.
 - **CI/CD Control:** Trigger pipelines and monitor build status via natural language.
@@ -112,7 +112,7 @@ GitCanopy supports **Gemini** (Primary), **OpenAI**, and **Claude** as backend p
 ### 1. Configuration
 Go to **Settings (⌘,)** and navigate to the **AI Assistant** tab.
 - **Provider:** Select Google Gemini (Recommended), OpenAI, or Anthropic Claude.
-- **Model:** Choose from the models listed in the Settings dropdown (Gemini defaults to `gemini-2.5-flash`; Gemini 3, 2.0, and 1.5 models are also selectable).
+- **Model:** Pick a current model from the Settings suggestions or type any Gemini model ID (default: `gemini-3.5-flash-lite`). Saved settings using retired models such as `gemini-2.5-flash` are migrated automatically.
 - **API Key:** Enter your key (it will be encrypted on disk).
 
 ### 2. Mycelia & MCP Setup
@@ -229,5 +229,5 @@ When a merge conflict occurs:
 ## 🎨 Philosophy
 GitCanopy is built on the principle of **"Developer First"** and prioritize speed and data density over decorative UI elements. Every pixel should serve a functional purpose.
 
-**Build Version:** 1.4.1 Stable
+**Build Version:** 1.4.2 Stable
 **Platform:** macOS / Windows / Linux

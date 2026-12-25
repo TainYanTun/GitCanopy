@@ -209,7 +209,7 @@ bun install
 
 ## 🎯 Current State Summary
 
-GitCanopy v1.4.1 is a complete, packaged Electron application featuring:
+GitCanopy v1.4.2 is a complete, packaged Electron application featuring:
 
 ✅ **Railway commit graph** with lane-persistent layout and virtualized rendering
 ✅ **Full Git workflow:** staging, commits, branches, stashes, conflict resolution, push/pull, reflog

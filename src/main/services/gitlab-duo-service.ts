@@ -289,7 +289,10 @@ export class GitLabAgentService {
         break;
       }
 
-      let cycleResult: { message: string; toolCall?: { name: string; args: any } };
+      let cycleResult: {
+        message: string;
+        toolCall?: { name: string; args: any; thoughtSignature?: string };
+      };
       try {
         cycleResult = await aiService.runAgentCycle(
           prompt,
@@ -365,7 +368,14 @@ export class GitLabAgentService {
       const { step, result } = await this.executeToolStep(stepNumber, toolName, args, onStep);
       steps.push(step);
       actions.push({ type: 'mcp_call', payload: { tool: toolName, args, result } });
-      exchanges.push({ toolName, args, result });
+      exchanges.push({
+        toolName,
+        args,
+        result,
+        ...(cycleResult.toolCall.thoughtSignature
+          ? { thoughtSignature: cycleResult.toolCall.thoughtSignature }
+          : {}),
+      });
       lastExecution = { toolName, result };
     }
 

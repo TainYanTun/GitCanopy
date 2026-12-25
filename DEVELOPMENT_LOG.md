@@ -2,6 +2,20 @@
 
 This document tracks the features and fixes implemented in the GitCanopy codebase.
 
+## [2026-12-25] - Gemini Model Catalog & Thought Signatures (v1.4.2)
+
+### Fixes
+
+- **Retired Gemini default:** `gemini-2.5-flash` now returns `404 NOT_FOUND` for new API projects. Added shared `DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"` and `GEMINI_MODEL_OPTIONS` in `src/shared/ai-models.ts`.
+- **Settings migration:** `validateSettings` and `SettingsService.getSettings` migrate retired saved models to the current default, while preserving current and custom model IDs.
+- **Settings UI:** Replaced the stale Gemini `<select>` with an input + datalist, so users can pick a suggested current model or type any model ID.
+- **Gemini 3 thought signatures:** Gemini 3 function-call parts include a `thoughtSignature` that must be replayed on the next turn. `AgentToolExchange`, `runAgentCycle`, and the agent loop now carry it through; without it, multi-step tool calls failed with HTTP 400.
+- **404 hint:** Gemini model-not-found errors include a hint pointing to Settings → AI Assistant.
+
+### Testing
+
+- Added tests for the new default, retired-model migration, custom model preservation, and thought-signature round-tripping. Verified live against Gemini 3.5 Flash-Lite: AI Insight returned an explanation, and a two-turn tool call completed with the signature replayed. Suite now has 59 tests.
+
 ## [2026-12-25] - AI Insight Error Reporting & Response Parsing (v1.4.1)
 
 ### Fixes

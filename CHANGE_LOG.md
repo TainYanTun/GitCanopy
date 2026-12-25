@@ -1,3 +1,13 @@
+## [1.4.2] - 2026-12-25
+
+### Fixes
+- **Current Gemini default:** New installs default to `gemini-3.5-flash-lite`, which Google currently serves to new API keys. Gemini 2.5 models are retired for new users and return 404.
+- **Automatic settings migration:** Saved Gemini models that are no longer available (`gemini-2.5-*`, `gemini-2.0-flash-exp`, `gemini-1.5-*`, `gemini-3-pro`, `gemini-3-flash`) are migrated to `gemini-3.5-flash-lite` on load.
+- **Gemini model picker:** Settings now suggests current models and accepts any custom Gemini model ID.
+- **Gemini 3 agent tool calls:** The agent loop preserves and replays `thoughtSignature` from Gemini function-call parts, fixing `400 Function call is missing a thought_signature` on multi-step turns.
+- **Actionable model errors:** Gemini 404 responses now append a hint to choose a current model in Settings → AI Assistant.
+- Expanded the unit suite to 59 tests, including retired-model migration and thought-signature round-tripping.
+
 ## [1.4.1] - 2026-12-25
 
 ### Fixes
