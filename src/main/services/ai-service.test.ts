@@ -1,0 +1,257 @@
+import { describe, expect, test } from "bun:test";
+import { AiService, FetchLike } from "./ai-service";
+
+function jsonResponse(body: any, status = 200) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body,
+    text: async () => JSON.stringify(body),
+  };
+}
+
+const declarations = [
+  {
+    name: "list_issues",
+    description: "List issues",
+    parameters: {
+      type: "OBJECT",
+      properties: { project_id: { type: "STRING" } },
+      required: ["project_id"],
+    },
+  },
+];
+
+describe("AiService model selection", () => {
+  test("honors the configured Gemini model instead of downgrading it", () => {
+    const service = new AiService();
+    const normalize = (service as any).normalizeModel.bind(service);
+    expect(normalize("gemini-3-flash")).toBe("gemini-3-flash");
+    expect(normalize("gemini-3-pro")).toBe("gemini-3-pro");
+    expect(normalize("gemini-2.0-flash")).toBe("gemini-2.0-flash");
+    expect(normalize(undefined)).toBe("gemini-2.5-flash");
+    expect(normalize("   ")).toBe("gemini-2.5-flash");
+  });
+});
+
+describe("AiService.runAgentCycle", () => {
+  test("Gemini: sends selected model, context, and parses function calls", async () => {
+    const calls: Array<{ url: string; init: any }> = [];
+    const fetchMock: FetchLike = async (url, init) => {
+      calls.push({ url, init });
+      return jsonResponse({
+        candidates: [
+          {
+            content: {
+              parts: [
+                { functionCall: { name: "list_issues", args: { project_id: "42" } } },
+              ],
+            },
+          },
+        ],
+      });
+    };
+    const service = new AiService(fetchMock);
+
+    const result = await service.runAgentCycle(
+      "show issues",
+      declarations,
+      "gemini-key",
+      "gemini",
+      "gemini-3-flash",
+      { context: JSON.stringify({ gitlabProjectId: "42" }), history: [{ role: "user", content: "earlier", timestamp: 1 }] },
+    );
+
+    expect(result.toolCall).toEqual({ name: "list_issues", args: { project_id: "42" } });
+    expect(calls[0].url).toContain("/models/gemini-3-flash:generateContent");
+    expect(calls[0].url).toContain("key=gemini-key");
+    const body = JSON.parse(calls[0].init.body);
+    expect(body.tools[0].functionDeclarations).toHaveLength(1);
+    expect(body.systemInstruction.parts[0].text).toContain('GitLab Project ID: "42"');
+    expect(body.contents[0]).toEqual({ role: "user", parts: [{ text: "earlier" }] });
+  });
+
+  test("Gemini: feeds previous tool results back via functionResponse", async () => {
+    let capturedBody: any;
+    const fetchMock: FetchLike = async (_url, init) => {
+      capturedBody = JSON.parse(init.body);
+      return jsonResponse({
+        candidates: [{ content: { parts: [{ text: "There are no issues." }] } }],
+      });
+    };
+    const service = new AiService(fetchMock);
+
+    const result = await service.runAgentCycle("show issues", declarations, "key", "gemini", "gemini-2.5-flash", {
+      toolExchanges: [
+        {
+          toolName: "list_issues",
+          args: { project_id: "42" },
+          result: { content: [{ type: "text", text: "[]" }] },
+        },
+      ],
+    });
+
+    expect(result.message).toBe("There are no issues.");
+    const functionCallPart = capturedBody.contents.find((c: any) => c.parts?.[0]?.functionCall);
+    const functionResponsePart = capturedBody.contents.find((c: any) => c.parts?.[0]?.functionResponse);
+    expect(functionCallPart.parts[0].functionCall).toEqual({
+      name: "list_issues",
+      args: { project_id: "42" },
+    });
+    expect(functionResponsePart.parts[0].functionResponse.name).toBe("list_issues");
+    expect(typeof functionResponsePart.parts[0].functionResponse.response.result).toBe("string");
+  });
+
+  test("Gemini: allowTools=false omits tool declarations for the final turn", async () => {
+    let capturedBody: any;
+    const fetchMock: FetchLike = async (_url, init) => {
+      capturedBody = JSON.parse(init.body);
+      return jsonResponse({ candidates: [{ content: { parts: [{ text: "Final answer" }] } }] });
+    };
+    const service = new AiService(fetchMock);
+
+    const result = await service.runAgentCycle("show issues", declarations, "key", "gemini", undefined, {
+      allowTools: false,
+    });
+    expect(result.message).toBe("Final answer");
+    expect(capturedBody.tools).toBeUndefined();
+  });
+
+  test("OpenAI: sends declarations as function tools and parses tool calls", async () => {
+    let capturedBody: any;
+    let capturedUrl = "";
+    const fetchMock: FetchLike = async (url, init) => {
+      capturedUrl = url;
+      capturedBody = JSON.parse(init.body);
+      return jsonResponse({
+        choices: [
+          {
+            message: {
+              tool_calls: [
+                { function: { name: "list_issues", arguments: '{"project_id":"42"}' } },
+              ],
+            },
+          },
+        ],
+      });
+    };
+    const service = new AiService(fetchMock);
+
+    const result = await service.runAgentCycle(
+      "show issues",
+      declarations,
+      "openai-key",
+      "openai",
+      "gpt-4o",
+      {
+        toolExchanges: [{ toolName: "list_issues", args: { project_id: "42" }, result: { items: [] } }],
+      },
+    );
+
+    expect(capturedUrl).toBe("https://api.openai.com/v1/chat/completions");
+    expect(capturedBody.model).toBe("gpt-4o");
+    expect(capturedBody.tools[0]).toEqual({
+      type: "function",
+      function: declarations[0],
+    });
+    expect(capturedBody.messages.some((m: any) => m.role === "tool")).toBe(true);
+    expect(capturedBody.messages.some((m: any) => m.role === "assistant" && m.tool_calls)).toBe(true);
+    expect(result.toolCall).toEqual({ name: "list_issues", args: { project_id: "42" } });
+  });
+
+  test("OpenAI: malformed tool arguments do not crash", async () => {
+    const fetchMock: FetchLike = async () =>
+      jsonResponse({
+        choices: [
+          { message: { tool_calls: [{ function: { name: "list_issues", arguments: "{bad" } }] } },
+        ],
+      });
+    const service = new AiService(fetchMock);
+    const result = await service.runAgentCycle("show issues", declarations, "key", "openai");
+    expect(result.toolCall).toEqual({ name: "list_issues", args: {} });
+  });
+
+  test("Claude: supports tool_use and tool_result turns", async () => {
+    let capturedBody: any;
+    let callCount = 0;
+    const fetchMock: FetchLike = async (_url, init) => {
+      capturedBody = JSON.parse(init.body);
+      callCount += 1;
+      if (callCount === 1) {
+        return jsonResponse({
+          content: [{ type: "tool_use", id: "toolu_1", name: "list_issues", input: { project_id: "42" } }],
+        });
+      }
+      return jsonResponse({ content: [{ type: "text", text: "Done" }] });
+    };
+    const service = new AiService(fetchMock);
+
+    const first = await service.runAgentCycle("show issues", declarations, "key", "claude", "claude-3-5-sonnet-latest");
+    expect(first.toolCall).toEqual({ name: "list_issues", args: { project_id: "42" } });
+    expect(capturedBody.tools[0].input_schema).toEqual(declarations[0].parameters);
+
+    const second = await service.runAgentCycle("show issues", declarations, "key", "claude", "claude-3-5-sonnet-latest", {
+      toolExchanges: [{ toolName: "list_issues", args: { project_id: "42" }, result: { items: [] } }],
+    });
+    expect(second.message).toBe("Done");
+    expect(capturedBody.messages.some((m: any) => Array.isArray(m.content) && m.content[0].type === "tool_use")).toBe(true);
+    expect(capturedBody.messages.some((m: any) => Array.isArray(m.content) && m.content[0].type === "tool_result")).toBe(true);
+  });
+
+  test("retries 503 responses", async () => {
+    let calls = 0;
+    const fetchMock: FetchLike = async () => {
+      calls += 1;
+      if (calls === 1) return jsonResponse({ error: { message: "busy" } }, 503);
+      return jsonResponse({ candidates: [{ content: { parts: [{ text: "ok" }] } }] });
+    };
+    const service = new AiService(fetchMock);
+    const result = await service.runAgentCycle("hi", declarations, "key", "gemini", undefined);
+    expect(result.message).toBe("ok");
+    expect(calls).toBe(2);
+  });
+
+  test("propagates errors after the final attempt instead of retrying forever", async () => {
+    let calls = 0;
+    const fetchMock: FetchLike = async () => {
+      calls += 1;
+      return jsonResponse({ error: { message: "bad request" } }, 400);
+    };
+    const service = new AiService(fetchMock);
+    await expect(service.runAgentCycle("hi", declarations, "key", "gemini")).rejects.toThrow(/Gemini Error \(400\)/);
+    expect(calls).toBe(1);
+  });
+
+  test("times out hanging requests", async () => {
+    const fetchMock: FetchLike = (_url, init) =>
+      new Promise((_resolve, reject) => {
+        init.signal.addEventListener("abort", () => {
+          const error = new Error("aborted");
+          error.name = "AbortError";
+          reject(error);
+        });
+      });
+    const service = new AiService(fetchMock);
+    await expect(
+      (service as any).fetchWithRetry("https://example.com", { method: "POST" }, 1, 1, 20),
+    ).rejects.toThrow(/timed out/i);
+  });
+
+  test("supports external cancellation", async () => {
+    const fetchMock: FetchLike = (_url, init) =>
+      new Promise((_resolve, reject) => {
+        init.signal.addEventListener("abort", () => {
+          const error = new Error("aborted");
+          error.name = "AbortError";
+          reject(error);
+        });
+      });
+    const service = new AiService(fetchMock);
+    const controller = new AbortController();
+    const pending = service.runAgentCycle("hi", declarations, "key", "gemini", undefined, {
+      signal: controller.signal,
+    });
+    setTimeout(() => controller.abort(), 10);
+    await expect(pending).rejects.toThrow(/cancelled/i);
+  });
+});

@@ -1,6 +1,53 @@
 import fetch from 'node-fetch';
 import { logError } from './logger-service';
 import { LRUCache } from 'lru-cache';
+import { ChatMessage } from '../../shared/types';
+
+export type AiProvider = 'gemini' | 'openai' | 'claude';
+
+export interface AgentToolExchange {
+  toolName: string;
+  args: any;
+  result: any;
+}
+
+export interface AgentCycleOptions {
+  context?: string;
+  history?: ChatMessage[];
+  /** Tool calls already executed earlier in this turn (results fed back to the model). */
+  toolExchanges?: AgentToolExchange[];
+  /** Set false for the final turn so the model must answer without calling more tools. */
+  allowTools?: boolean;
+  signal?: AbortSignal;
+}
+
+export type FetchLike = (url: string, init?: any) => Promise<any>;
+
+const MAX_TOOL_RESULT_CHARS = 24_000;
+
+function requestCancelledError(): Error {
+  const error = new Error('Request cancelled.');
+  error.name = 'AbortError';
+  return error;
+}
+
+function wait(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(requestCancelledError());
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(requestCancelledError());
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
 
 interface GeneratedMessage {
   summary: string;
@@ -33,6 +80,44 @@ export interface SecurityAuditResult {
 
 export class AiService {
   private cache = new LRUCache<string, any>({ max: 100, ttl: 1000 * 60 * 60 }); // 1 hour cache
+
+  constructor(private readonly fetchImpl: FetchLike = fetch as unknown as FetchLike) {}
+
+  /** Serializes tool output for model consumption, truncating oversized payloads. */
+  private stringifyForModel(value: any): string {
+    let text: string;
+    if (typeof value === 'string') {
+      text = value;
+    } else {
+      try {
+        text = JSON.stringify(value ?? null);
+      } catch {
+        text = String(value);
+      }
+    }
+    if (text.length <= MAX_TOOL_RESULT_CHARS) return text;
+    return `${text.slice(0, MAX_TOOL_RESULT_CHARS)}\n…[truncated ${text.length - MAX_TOOL_RESULT_CHARS} chars]`;
+  }
+
+  private buildSystemPrompt(context?: string): string {
+    let systemPrompt = `You are Mycelia, the intelligent developer assistant for GitCanopy. Assist the user by executing external tools using Model Context Protocol (MCP). Use your reasoning ability to decide which tool is best suited for the user's prompt. You may call tools step by step: inspect the result of one call and use it to decide the next call. When you have enough information, answer the user directly without calling another tool.`;
+    if (context) {
+      try {
+        const parsed = JSON.parse(context);
+        if (parsed.gitlabProjectId || parsed.gitlabProjectPath) {
+          systemPrompt += `\n\nActive GitLab Repository Context:\n`;
+          if (parsed.gitlabProjectId) {
+            systemPrompt += `- GitLab Project ID: "${parsed.gitlabProjectId}"\n`;
+          }
+          if (parsed.gitlabProjectPath) {
+            systemPrompt += `- GitLab Project Path: "${parsed.gitlabProjectPath}"\n`;
+          }
+          systemPrompt += `IMPORTANT: When calling any tools that require a project_id, projectId, project_path, or projectPath parameter, use these active context values automatically instead of asking the user for them!`;
+        }
+      } catch (e) { /* ignore */ }
+    }
+    return systemPrompt;
+  }
 
   private filterDiff(diff: string): string {
     if (!diff) return "";
@@ -83,11 +168,8 @@ export class AiService {
   }
 
   private normalizeModel(model?: string): string {
-    const defaultModel = 'gemini-2.5-flash';
-    const activeModel = model || defaultModel;
-    if (activeModel === 'gemini-3-flash') return 'gemini-2.5-flash';
-    if (activeModel === 'gemini-3-pro') return 'gemini-2.5-pro';
-    return activeModel;
+    // Honor the model selected in Settings; fall back to the default when unset.
+    return model && model.trim() ? model.trim() : 'gemini-2.5-flash';
   }
 
 
@@ -406,19 +488,31 @@ ${this.filterDiff(diff)}
     }
   }
 
-  private async fetchWithRetry(url: string, options: any, retries = 3, backoff = 1000, timeoutMs = 60000): Promise<any> {
+  private async fetchWithRetry(
+    url: string,
+    options: any,
+    retries = 3,
+    backoff = 1000,
+    timeoutMs = 60000,
+    externalSignal?: AbortSignal,
+  ): Promise<any> {
     const timeoutSec = Math.round(timeoutMs / 1000);
     for (let i = 0; i < retries; i++) {
+      if (externalSignal?.aborted) throw requestCancelledError();
+
       // Create a fresh AbortController per attempt so the timeout resets between retries
       const controller = new AbortController();
+      const onExternalAbort = () => controller.abort();
+      externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
       const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
       try {
-        const response = await fetch(url, { ...options, signal: controller.signal });
+        const response = await this.fetchImpl(url, { ...options, signal: controller.signal });
         clearTimeout(timeout);
+        if (externalSignal?.aborted) throw requestCancelledError();
         if (response.status === 503 || response.status === 429) {
           if (i < retries - 1) {
-            await new Promise(resolve => setTimeout(resolve, backoff));
+            await wait(backoff, externalSignal);
             backoff *= 2;
             continue;
           }
@@ -426,20 +520,16 @@ ${this.filterDiff(diff)}
         return response;
       } catch (err: any) {
         clearTimeout(timeout);
+        if (externalSignal?.aborted) throw requestCancelledError();
         if (err.name === 'AbortError') throw new Error(`Request timed out after ${timeoutSec} seconds.`);
         if (i === retries - 1) throw err;
-        await new Promise(resolve => setTimeout(resolve, backoff));
+        await wait(backoff, externalSignal);
         backoff *= 2;
+      } finally {
+        externalSignal?.removeEventListener('abort', onExternalAbort);
       }
     }
-    // Final fallback attempt
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      return await fetch(url, { ...options, signal: controller.signal });
-    } finally {
-      clearTimeout(timeout);
-    }
+    throw new Error('Request failed after retries.');
   }
 
   async resolveConflictWithAi(
@@ -659,51 +749,70 @@ Response: git reset --soft HEAD~1
 
   async runAgentCycle(
     userPrompt: string,
-    tools: any[],
+    toolDeclarations: any[],
     apiKey: string,
-    provider: 'gemini' | 'openai' | 'claude' = 'gemini',
+    provider: AiProvider = 'gemini',
     model?: string,
-    context?: string,
-    history?: any[]
-  ): Promise<{ message: string; toolCall?: any }> {
+    options: AgentCycleOptions = {},
+  ): Promise<{ message: string; toolCall?: { name: string; args: any } }> {
+    const { context, history, toolExchanges = [], allowTools = true, signal } = options;
+    const systemPrompt = this.buildSystemPrompt(context);
+    const usableTools = allowTools ? toolDeclarations || [] : [];
+
     if (provider === 'gemini') {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${this.normalizeModel(model)}:generateContent?key=${apiKey}`;
-      
-      let systemInstructionText = `You are Mycelia, the intelligent developer assistant for GitCanopy. Assist the user by executing external tools using Model Context Protocol (MCP). Use your reasoning ability to decide which tool is best suited for the user's prompt.`;
-      
-      if (context) {
-        try {
-          const parsed = JSON.parse(context);
-          if (parsed.gitlabProjectId || parsed.gitlabProjectPath) {
-            systemInstructionText += `\n\nActive GitLab Repository Context:\n`;
-            if (parsed.gitlabProjectId) {
-              systemInstructionText += `- GitLab Project ID: "${parsed.gitlabProjectId}"\n`;
-            }
-            if (parsed.gitlabProjectPath) {
-              systemInstructionText += `- GitLab Project Path: "${parsed.gitlabProjectPath}"\n`;
-            }
-            systemInstructionText += `IMPORTANT: When calling any tools that require a project_id, projectId, project_path, or projectPath parameter, use these active context values automatically instead of asking the user for them!`;
-          }
-        } catch (e) { /* ignore */ }
-      }
 
-      const contents = history ? history.map(m => ({
-        role: m.role === 'user' ? 'user' : 'model',
-        parts: [{ text: m.content }]
-      })) : [];
+      const contents: any[] = history
+        ? history.map((m) => ({
+            role: m.role === 'user' ? 'user' : 'model',
+            parts: [{ text: m.content }],
+          }))
+        : [];
       contents.push({ role: 'user', parts: [{ text: userPrompt }] });
 
-      const response = await this.fetchWithRetry(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents,
-          tools: tools,
-          systemInstruction: {
-            parts: [{ text: systemInstructionText }]
-          }
-        }),
-      }, 3, 1000, 120000);
+      for (const exchange of toolExchanges) {
+        contents.push({
+          role: 'model',
+          parts: [{ functionCall: { name: exchange.toolName, args: exchange.args || {} } }],
+        });
+        let responseValue: any;
+        try {
+          const parsed =
+            typeof exchange.result === 'string' ? JSON.parse(exchange.result) : exchange.result;
+          responseValue = parsed && typeof parsed === 'object' ? parsed : { result: parsed };
+        } catch {
+          responseValue = { result: this.stringifyForModel(exchange.result) };
+        }
+        // Guard against oversized payloads being sent back to the model
+        const serialized = this.stringifyForModel(responseValue);
+        contents.push({
+          role: 'user',
+          parts: [{ functionResponse: { name: exchange.toolName, response: { result: serialized } } }],
+        });
+      }
+
+      const body: any = {
+        contents,
+        systemInstruction: {
+          parts: [{ text: systemPrompt }],
+        },
+      };
+      if (usableTools.length > 0) {
+        body.tools = [{ functionDeclarations: usableTools }];
+      }
+
+      const response = await this.fetchWithRetry(
+        url,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        },
+        3,
+        1000,
+        120000,
+        signal,
+      );
 
       if (!response.ok) {
         let errorDetail = "";
@@ -716,61 +825,84 @@ Response: git reset --soft HEAD~1
         throw new Error(`Gemini Error (${response.status}): ${errorDetail}`);
       }
       const data = await response.json();
-      const part = data.candidates?.[0]?.content?.parts?.[0];
+      const parts: any[] = data.candidates?.[0]?.content?.parts || [];
+      const functionPart = parts.find((part: any) => part?.functionCall);
 
-      if (part?.functionCall) {
-        return { message: "Calling tool...", toolCall: part.functionCall };
+      if (functionPart?.functionCall) {
+        const call = functionPart.functionCall;
+        return {
+          message: "Calling tool...",
+          toolCall: { name: call.name, args: call.args || {} },
+        };
       }
-      return { message: part?.text || "No response." };
+      const text = parts
+        .map((part: any) => part?.text || "")
+        .filter(Boolean)
+        .join("\n");
+      return { message: text || "No response." };
     }
 
     if (provider === 'openai') {
-      const allFunctions = tools[0]?.functionDeclarations || tools[0]?.function_declarations || [];
-      const openAiTools = allFunctions.map((f: any) => ({
+      const openAiTools = usableTools.map((declaration: any) => ({
         type: 'function',
-        function: f
+        function: declaration,
       }));
-
-      let systemPrompt = `You are Mycelia, the intelligent developer assistant for GitCanopy. Assist the user by executing external tools using Model Context Protocol (MCP).`;
-      if (context) {
-        try {
-          const parsed = JSON.parse(context);
-          if (parsed.gitlabProjectId || parsed.gitlabProjectPath) {
-            systemPrompt += `\n\nActive GitLab Repository Context:\n`;
-            if (parsed.gitlabProjectId) {
-              systemPrompt += `- GitLab Project ID: "${parsed.gitlabProjectId}"\n`;
-            }
-            if (parsed.gitlabProjectPath) {
-              systemPrompt += `- GitLab Project Path: "${parsed.gitlabProjectPath}"\n`;
-            }
-            systemPrompt += `\nIMPORTANT: Use these active context values automatically when calling tools that require project identification instead of asking the user for them.`;
-          }
-        } catch (e) {
-          // Ignore parse errors for optional context
-        }
-      }
 
       const messages: any[] = [{ role: 'system', content: systemPrompt }];
       if (history) {
-        history.forEach(m => {
+        history.forEach((m) => {
           messages.push({
             role: m.role === 'user' ? 'user' : 'assistant',
-            content: m.content
+            content: m.content,
           });
         });
       }
       messages.push({ role: 'user', content: userPrompt });
 
-      const response = await this.fetchWithRetry('https://api.openai.com/v1/chat/completions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
-        body: JSON.stringify({
-          model: model || 'gpt-4o',
-          messages,
-          tools: openAiTools.length > 0 ? openAiTools : undefined,
-          tool_choice: openAiTools.length > 0 ? 'auto' : undefined
-        }),
-      }, 3, 1000, 120000);
+      toolExchanges.forEach((exchange, index) => {
+        const callId = `call_${index}_${exchange.toolName.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+        messages.push({
+          role: 'assistant',
+          content: null,
+          tool_calls: [
+            {
+              id: callId,
+              type: 'function',
+              function: {
+                name: exchange.toolName,
+                arguments: JSON.stringify(exchange.args || {}),
+              },
+            },
+          ],
+        });
+        messages.push({
+          role: 'tool',
+          tool_call_id: callId,
+          content: this.stringifyForModel(exchange.result),
+        });
+      });
+
+      const body: any = {
+        model: model || 'gpt-4o',
+        messages,
+      };
+      if (openAiTools.length > 0) {
+        body.tools = openAiTools;
+        body.tool_choice = 'auto';
+      }
+
+      const response = await this.fetchWithRetry(
+        'https://api.openai.com/v1/chat/completions',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
+          body: JSON.stringify(body),
+        },
+        3,
+        1000,
+        120000,
+        signal,
+      );
 
       if (!response.ok) {
         let errorDetail = "";
@@ -783,20 +915,121 @@ Response: git reset --soft HEAD~1
         throw new Error(`OpenAI Error (${response.status}): ${errorDetail}`);
       }
       const data = await response.json();
-      const message = data.choices[0].message;
+      const message = data.choices?.[0]?.message;
 
-      if (message.tool_calls) {
+      if (message?.tool_calls?.length) {
         const tc = message.tool_calls[0].function;
-        return { 
-          message: "Calling tool...", 
-          toolCall: { name: tc.name, args: JSON.parse(tc.arguments) } 
+        let parsedArgs: any = {};
+        try {
+          parsedArgs = tc.arguments ? JSON.parse(tc.arguments) : {};
+        } catch {
+          parsedArgs = {};
+        }
+        return {
+          message: "Calling tool...",
+          toolCall: { name: tc.name, args: parsedArgs },
         };
       }
-      return { message: message.content || "No response." };
+      return { message: message?.content || "No response." };
     }
 
-    // Claude support for tools is slightly different, skipping for brevity or add if needed
-    return { message: "Agent loop only supported for Gemini and OpenAI currently." };
+    if (provider === 'claude') {
+      const claudeTools = usableTools.map((declaration: any) => ({
+        name: declaration.name,
+        description: declaration.description,
+        input_schema: declaration.parameters,
+      }));
+
+      const messages: any[] = [];
+      if (history) {
+        history.forEach((m) => {
+          messages.push({
+            role: m.role === 'user' ? 'user' : 'assistant',
+            content: m.content,
+          });
+        });
+      }
+      messages.push({ role: 'user', content: userPrompt });
+
+      toolExchanges.forEach((exchange, index) => {
+        const toolUseId = `toolu_${index}_${exchange.toolName.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+        messages.push({
+          role: 'assistant',
+          content: [
+            {
+              type: 'tool_use',
+              id: toolUseId,
+              name: exchange.toolName,
+              input: exchange.args || {},
+            },
+          ],
+        });
+        messages.push({
+          role: 'user',
+          content: [
+            {
+              type: 'tool_result',
+              tool_use_id: toolUseId,
+              content: this.stringifyForModel(exchange.result),
+            },
+          ],
+        });
+      });
+
+      const body: any = {
+        model: model || 'claude-3-5-sonnet-latest',
+        max_tokens: 2048,
+        system: systemPrompt,
+        messages,
+      };
+      if (claudeTools.length > 0) {
+        body.tools = claudeTools;
+      }
+
+      const response = await this.fetchWithRetry(
+        'https://api.anthropic.com/v1/messages',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-api-key': apiKey,
+            'anthropic-version': '2023-06-01',
+          },
+          body: JSON.stringify(body),
+        },
+        3,
+        1000,
+        120000,
+        signal,
+      );
+
+      if (!response.ok) {
+        let errorDetail = "";
+        try {
+          const data = await response.json();
+          errorDetail = data.error?.message || JSON.stringify(data);
+        } catch {
+          errorDetail = await response.text();
+        }
+        throw new Error(`Claude Error (${response.status}): ${errorDetail}`);
+      }
+      const data = await response.json();
+      const blocks: any[] = data.content || [];
+      const toolUse = blocks.find((block: any) => block?.type === 'tool_use');
+      if (toolUse) {
+        return {
+          message: "Calling tool...",
+          toolCall: { name: toolUse.name, args: toolUse.input || {} },
+        };
+      }
+      const text = blocks
+        .filter((block: any) => block?.type === 'text')
+        .map((block: any) => block.text || "")
+        .join("\n");
+      return { message: text || "No response." };
+    }
+
+    throw new Error(`Unsupported AI provider: ${provider}`);
   }
 
   async summarizeAgentResult(
@@ -805,7 +1038,8 @@ Response: git reset --soft HEAD~1
     toolResult: any,
     apiKey: string,
     provider: 'gemini' | 'openai' | 'claude' = 'gemini',
-    model?: string
+    model?: string,
+    signal?: AbortSignal
   ): Promise<string> {
     let cleanResult = toolResult;
     try {
@@ -845,7 +1079,7 @@ Rules:
         body: JSON.stringify({
           contents: [{ role: 'user', parts: [{ text: prompt }] }]
         }),
-      }, 3, 1000, 120000);
+      }, 3, 1000, 120000, signal);
       
       if (!response.ok) {
         let errorDetail = "";
@@ -870,7 +1104,7 @@ Rules:
           model: model || 'gpt-4o',
           messages: [{ role: 'user', content: prompt }]
         }),
-      }, 3, 1000, 120000);
+      }, 3, 1000, 120000, signal);
       
       if (!response.ok) {
         let errorDetail = "";
@@ -896,7 +1130,7 @@ Rules:
           max_tokens: 2048,
           messages: [{ role: 'user', content: prompt }]
         }),
-      }, 3, 1000, 120000);
+      }, 3, 1000, 120000, signal);
       
       if (!response.ok) {
         let errorDetail = "";

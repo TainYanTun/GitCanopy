@@ -10,7 +10,7 @@ import {
 import { MyceliaIcon } from "./MyceliaIcon";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { McpTool, ChatMessage } from "@shared/types";
+import { McpTool, ChatMessage, AgentStep, MAX_AGENT_STEPS } from "@shared/types";
 import { McpStatusPanel } from "./McpStatusPanel";
 
 const formatMentions = (text: string): string => {
@@ -33,6 +33,7 @@ export const GitLabAgent: React.FC<GitLabAgentProps> = ({
 }) => {
   const { showToast } = useToast();
   const [chatHistory, setChatHistory] = useState<ChatMessage[]>([]);
+  const [liveSteps, setLiveSteps] = useState<AgentStep[]>([]);
   const [isAgentTyping, setIsAgentTyping] = useState(false);
   const [inputValue, setInputValue] = useState("");
   const [availableTools, setAvailableTools] = useState<McpTool[]>([]);
@@ -85,6 +86,21 @@ export const GitLabAgent: React.FC<GitLabAgentProps> = ({
       setLoadingTools(false);
     });
 
+    // Live per-step trace while the agent runs
+    const unsubscribeSteps = window.gitcanopyAPI.onAgentStep((step) => {
+      setLiveSteps((prev) => [...prev, step]);
+    });
+
+    // Restore persisted chat history for this repository
+    let cancelled = false;
+    setChatHistory([]);
+    window.gitcanopyAPI
+      .getChatHistory(repoPath)
+      .then((messages) => {
+        if (!cancelled) setChatHistory(messages || []);
+      })
+      .catch(() => { });
+
     window.gitcanopyAPI
       .getSettings(repoPath)
       .then((s: any) => {
@@ -102,7 +118,9 @@ export const GitLabAgent: React.FC<GitLabAgentProps> = ({
       .catch(() => { });
 
     return () => {
+      cancelled = true;
       unsubscribeTools();
+      unsubscribeSteps();
     };
   }, [repoPath]);
 
@@ -188,19 +206,24 @@ export const GitLabAgent: React.FC<GitLabAgentProps> = ({
 
     if (prompt === "@clear") {
       setChatHistory([]);
+      setLiveSteps([]);
       setInputValue("");
       setShowSuggestions(false);
+      window.gitcanopyAPI.clearChatHistory(repoPath).catch(() => { });
       return;
     }
 
     setInputValue("");
     setShowSuggestions(false);
+    setLiveSteps([]);
     const userMsg: ChatMessage = {
       role: "user",
       content: prompt,
       timestamp: Date.now(),
     };
-    setChatHistory((prev) => [...prev, userMsg]);
+    const historyForRequest = chatHistory;
+    const historyWithUser = [...historyForRequest, userMsg];
+    setChatHistory(historyWithUser);
     setIsAgentTyping(true);
 
     try {
@@ -216,7 +239,7 @@ export const GitLabAgent: React.FC<GitLabAgentProps> = ({
       const response = await window.gitcanopyAPI.triggerDuoAgent(
         prompt,
         context,
-        chatHistory.slice(-10)
+        historyForRequest.slice(-10)
       );
 
       const agentMsg: ChatMessage = {
@@ -224,12 +247,19 @@ export const GitLabAgent: React.FC<GitLabAgentProps> = ({
         content:
           response?.message || "No response received.",
         timestamp: Date.now(),
+        ...(response?.steps && response.steps.length > 0
+          ? { steps: response.steps }
+          : {}),
       };
-      setChatHistory((prev) => [...prev, agentMsg]);
+      const nextHistory = [...historyWithUser, agentMsg];
+      setChatHistory(nextHistory);
+      window.gitcanopyAPI.saveChatHistory(repoPath, nextHistory).catch(() => { });
     } catch (error: any) {
       showToast(error?.message || "Connection error", "error");
+      window.gitcanopyAPI.saveChatHistory(repoPath, historyWithUser).catch(() => { });
     } finally {
       setIsAgentTyping(false);
+      setLiveSteps([]);
       inputRef.current?.focus();
     }
   };
@@ -330,6 +360,40 @@ export const GitLabAgent: React.FC<GitLabAgentProps> = ({
           <kbd className="text-[10px] font-mono font-bold tracking-tight border border-black/10 dark:border-white/10 px-1.5 rounded-md">ENTER</kbd>
         </div>
       </form>
+    </div>
+  );
+
+  const renderStepTrace = (steps: AgentStep[]) => (
+    <div className="mt-2 space-y-1 border-l-2 border-black/10 dark:border-white/10 pl-3">
+      {steps.map((step) => (
+        <div
+          key={`${step.step}-${step.tool}`}
+          className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] font-mono tracking-tight"
+        >
+          <span className="opacity-30 dark:opacity-20 font-black">STEP {step.step}</span>
+          <span className="text-zed-accent dark:text-zed-dark-accent font-bold">@{step.tool}</span>
+          {step.args && Object.keys(step.args).length > 0 && (
+            <span className="opacity-35 dark:opacity-25 truncate max-w-[280px]">
+              {JSON.stringify(step.args)}
+            </span>
+          )}
+          <span
+            className={
+              step.status === "error"
+                ? "text-red-600 dark:text-red-400 font-black"
+                : "text-emerald-600 dark:text-emerald-500 font-black"
+            }
+          >
+            {step.status === "error" ? "FAILED" : "OK"}
+          </span>
+          <span className="opacity-30 dark:opacity-20">{step.durationMs}ms</span>
+          {step.error && (
+            <span className="text-red-600 dark:text-red-400 opacity-80 truncate max-w-[360px]">
+              {step.error}
+            </span>
+          )}
+        </div>
+      ))}
     </div>
   );
 
@@ -544,6 +608,7 @@ export const GitLabAgent: React.FC<GitLabAgentProps> = ({
                         {formatMentions(msg.content)}
                       </ReactMarkdown>
                     </div>
+                    {msg.steps && msg.steps.length > 0 && renderStepTrace(msg.steps)}
                   </div>
                 </div>
               </div>
@@ -555,7 +620,19 @@ export const GitLabAgent: React.FC<GitLabAgentProps> = ({
                   <MyceliaIcon className="w-5 h-5" />
                 </div>
                 <div className="flex-1 space-y-1.5">
-                  <span className="text-[9px] font-mono font-black uppercase tracking-[0.2em] opacity-25 dark:opacity-15">Mycelia</span>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[9px] font-mono font-black uppercase tracking-[0.2em] opacity-25 dark:opacity-15">Mycelia</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        window.gitcanopyAPI.cancelAgent().catch(() => { });
+                        showToast("Cancelling agent...", "info", 1200);
+                      }}
+                      className="text-[9px] font-mono font-black uppercase tracking-widest px-2 py-1 border border-black/10 dark:border-white/10 rounded opacity-40 hover:opacity-80 hover:border-red-500/40 hover:text-red-600 dark:hover:text-red-400 transition-all"
+                    >
+                      Stop
+                    </button>
+                  </div>
                   <div className="flex items-center gap-3 py-2">
                     <div className="w-3.5 h-3.5 text-zed-accent opacity-60">
                       <svg className="animate-spin w-full h-full" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
@@ -563,8 +640,11 @@ export const GitLabAgent: React.FC<GitLabAgentProps> = ({
                         <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
                       </svg>
                     </div>
-                    <span className="text-[10px] font-mono font-bold uppercase tracking-widest opacity-30 animate-pulse">Processing</span>
+                    <span className="text-[10px] font-mono font-bold uppercase tracking-widest opacity-30 animate-pulse">
+                      {liveSteps.length > 0 ? `Executing step ${liveSteps.length}/${MAX_AGENT_STEPS}` : "Processing"}
+                    </span>
                   </div>
+                  {liveSteps.length > 0 && renderStepTrace(liveSteps)}
                 </div>
               </div>
             )}

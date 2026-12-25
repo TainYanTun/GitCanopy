@@ -22,8 +22,6 @@ const gitcanopyAPI: GitCanopyAPI = {
 
   getRepository: (path: string) => ipcRenderer.invoke("get-repository", path),
   getStatus: (repoPath: string) => ipcRenderer.invoke("get-status", repoPath),
-  clone: (url: string, targetPath: string) =>
-    ipcRenderer.invoke("clone", url, targetPath),
   cloneToParent: (url: string, parentPath: string) =>
     ipcRenderer.invoke("clone-to-parent", url, parentPath),
   stageFile: (repoPath: string, filePath: string) =>
@@ -55,9 +53,6 @@ const gitcanopyAPI: GitCanopyAPI = {
 
   getBranches: (repoPath: string): Promise<Branch[]> =>
     ipcRenderer.invoke("get-branches", repoPath),
-
-  getCurrentHead: (repoPath: string): Promise<string> =>
-    ipcRenderer.invoke("get-current-head", repoPath),
 
   checkoutBranch: (repoPath: string, branchName: string): Promise<void> =>
     ipcRenderer.invoke("checkout-branch", repoPath, branchName),
@@ -125,10 +120,24 @@ const gitcanopyAPI: GitCanopyAPI = {
     ipcRenderer.invoke("git:audit-security", repoPath),
   triggerDuoAgent: (prompt: string, context: string, history?: any[]) =>
     ipcRenderer.invoke("git:trigger-duo-agent", prompt, context, history),
-  checkDuoAgentStatus: () =>
-    ipcRenderer.invoke("git:check-duo-agent-status"),
+  cancelAgent: (): Promise<void> => ipcRenderer.invoke("git:cancel-agent"),
+  onAgentStep: (callback: (step: any) => void): (() => void) => {
+    const wrappedCallback = (_: any, step: any) => callback(step);
+    ipcRenderer.on("agent:step", wrappedCallback);
+    return () => {
+      ipcRenderer.removeListener("agent:step", wrappedCallback);
+    };
+  },
   createGitLabIssue: (title: string, description: string) =>
     ipcRenderer.invoke("git:create-gitlab-issue", title, description),
+
+  // Mycelia chat history (persisted per repository)
+  getChatHistory: (repoPath: string) =>
+    ipcRenderer.invoke("agent:get-chat-history", repoPath),
+  saveChatHistory: (repoPath: string, messages: any[]) =>
+    ipcRenderer.invoke("agent:save-chat-history", repoPath, messages),
+  clearChatHistory: (repoPath: string) =>
+    ipcRenderer.invoke("agent:clear-chat-history", repoPath),
 
   getHotFiles: (repoPath: string, limit?: number, options?: CommitFilterOptions) =>
     ipcRenderer.invoke("git:get-hot-files", repoPath, limit, options),
@@ -178,9 +187,6 @@ const gitcanopyAPI: GitCanopyAPI = {
 
   setLocalConfig: (repoPath: string, key: string, value: string): Promise<void> =>
     ipcRenderer.invoke("git:set-local-config", repoPath, key, value),
-
-  clearRecentRepositories: (): Promise<void> =>
-    ipcRenderer.invoke("clear-recent-repositories"),
 
   executeRawGitCommand: (repoPath: string, command: string) =>
     ipcRenderer.invoke("execute-raw-git-command", repoPath, command),
@@ -295,10 +301,8 @@ const gitcanopyAPI: GitCanopyAPI = {
   reviewCode: (repoPath: string) => ipcRenderer.invoke("git:review-code", repoPath),
 
   // MCP
-  connectMcpServer: (config: any) => ipcRenderer.invoke("mcp:connect-server", config),
   getAllMcpTools: () => ipcRenderer.invoke("mcp:get-all-tools"),
   getMcpServers: () => ipcRenderer.invoke("mcp:get-servers"),
-  callMcpTool: (toolName: string, args: any) => ipcRenderer.invoke("mcp:call-tool", toolName, args),
 };
 
 // Expose the API to the renderer process

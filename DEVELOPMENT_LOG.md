@@ -2,6 +2,31 @@
 
 This document tracks the features and fixes implemented in the GitCanopy codebase.
 
+## [2026-12-25] - Agent Loop Hardening & Verification (v1.4.0)
+
+### Features
+
+- **Bounded Multi-Step Agent Loop:** `GitLabAgentService.chat` runs up to 5 tool steps per natural-language turn, feeding each result or error back to the model and forcing a final no-tools summary turn when the cap is reached.
+- **Live Per-Step Trace:** Tool steps are emitted over IPC (`agent:step`) and rendered live and in the finished message (tool, args, status, duration, error).
+- **Cancellation:** Added `git:cancel-agent` / `cancelAgent` and a Stop control in the Mycelia pane; `AbortSignal` propagates through AI requests and is checked between loop steps.
+- **Persistent Chat History:** `ChatHistoryService` stores validated per-repository conversations (including step traces) atomically in `chat-history.json`; new IPC methods load/save/clear history per repo.
+- **Provider Parity:** Agent tool loops now support Gemini, OpenAI, and Claude with provider-normalized tool schemas (`getToolDeclarations`).
+- **Resilience:** MCP handshake/discovery timeouts (30s), tool-call timeout (45s, env-overridable), AI request timeouts/retries, tool-error feedback to the model, and raw-output fallback when summarization fails.
+
+### Fixes & Consistency
+
+- **Window State Persistence:** Window size and position are now preserved by settings validation and restored on launch.
+- **Self-Hosted GitLab Issue Creation:** Issue creation now honors the configured GitLab API URL instead of hardcoding `gitlab.com`, and surfaces API error messages.
+- **GitLab MCP Lifecycle:** Clearing the GitLab token now disconnects the MCP server; credential updates reconnect cleanly without leaking the previous process. The token is passed via environment variables rather than command-line arguments.
+- **MCP Tool Registry:** Tools are refreshed per server and name collisions across servers are rejected instead of silently overwriting.
+- **AI Model Selection:** The selected Gemini model is honored as-is; `gemini-3-*` selections are no longer silently downgraded to `gemini-2.5-*`.
+- **Cleanup:** Removed dead settings fields, unused bridge/IPC methods, unused service helpers, and the unmounted `StashList` component.
+
+### Testing
+
+- Added a Bun unit suite (48 tests) across `settings-validation`, `ai-service`, `mcp-service`, `gitlab-duo-service`, `git-command-guard`/`git-classifiers`, and `chat-history-service`.
+- Pure helper modules (`git-classifiers`, `git-command-guard`, `settings-validation`) and lazy Electron resolution in `logger-service`/`utils` make services testable without an Electron runtime.
+
 ## [2026-05-26] - Mycelia AI Agent Integration (v1.3.0)
 
 ### Features
@@ -67,16 +92,9 @@ This document tracks the features and fixes implemented in the GitCanopy codebas
 
 ## [2026-01-07] - Interactive Rebase & Workflow
 
-### Features
+> **Status: planned, not shipped.** The interactive rebase interface described below is not present in the v1.3.0 source tree — there are no rebase IPC handlers, sequence editor, or rebase UI. Only rebase-in-progress detection and the status badge exist. The README roadmap still tracks this as a future item.
 
-- **Visual Interactive Rebase:** Added a dedicated interface for performing interactive rebases.
-  - **Trigger:** "Interactive Rebase" button added to `CommitDetails` view.
-  - **Reordering:** Native drag-and-drop to reorder commits in the rebase todo.
-  - **Action Support:** Full support for `pick`, `reword`, `edit`, `squash`, `fixup`, and `drop`.
-  - **Automation:** Implemented a background sequence editor to automate the application of rebase actions.
-  - **Conflict Awareness:** The UI remains responsive and provides feedback if the rebase process encounters conflicts.
+### Planned
 
-### Technical Improvements
-
-- **Automated Git Sequence Editor:** Implemented a temporary script-based editor to handle `git rebase -i` programmatically from within Electron.
-- **IPC Expansion:** Added `startInteractiveRebase`, `continueRebase`, and `abortRebase` to the application bridge.
+- **Visual Interactive Rebase:** A dedicated interface for performing interactive rebases (drag-and-drop reordering, `pick`/`reword`/`edit`/`squash`/`fixup`/`drop`, and a background sequence editor).
+- **IPC Expansion:** `startInteractiveRebase`, `continueRebase`, and `abortRebase` bridge methods.

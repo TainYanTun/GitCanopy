@@ -165,10 +165,4 @@ export class RepositoryWatcher {
       logInfo("Watcher", `Stopped watching ${repoPath}`);
     }
   }
-
-  unwatchAll(): void {
-    for (const [repoPath] of this.watchers) {
-      this.unwatchRepository(repoPath);
-    }
-  }
 }

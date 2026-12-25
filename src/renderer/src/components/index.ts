@@ -9,7 +9,6 @@ export { HotFiles } from "./HotFiles";
 export { CommitHistory } from "./CommitHistory";
 export { Contributors } from "./Contributors";
 export { GitObjectsGallery } from "./GitObjectsGallery";
-export { StashList } from "./StashList";
 export { HelpView } from "./HelpView";
 export { GitConsole } from "./GitConsole";
 export { BranchExplorer } from "./BranchExplorer";

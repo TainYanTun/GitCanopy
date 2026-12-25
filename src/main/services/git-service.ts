@@ -7,6 +7,8 @@ import * as os from "os";
 import { LRUCache } from "lru-cache";
 import { AuthService } from "./auth-service";
 import { logError } from "./logger-service";
+import { classifyCommitMessage, classifyBranchName } from "./git-classifiers";
+import { validateRawGitCommand } from "./git-command-guard";
 import {
   Repository,
   Commit,
@@ -114,10 +116,6 @@ export class GitService {
     if (!this.allowedRepositories.has(resolvedPath)) {
       throw new Error(`Security Error: Access to unauthorized repository path blocked: ${repoPath}`);
     }
-  }
-
-  public setAuthService(authService: AuthService) {
-    this.authService = authService;
   }
 
   private getAskPassScriptPath(): string {
@@ -1556,43 +1554,11 @@ export class GitService {
   }
 
   private getCommitType(message: string): any {
-    if (message.toLowerCase().startsWith("revert")) return "revert";
-
-    const match = message.match(/^(\w+)(?:\(.+\))?:/);
-    if (!match) return "other";
-
-    const type = match[1].toLowerCase();
-    const validTypes = [
-      "feat",
-      "fix",
-      "docs",
-      "style",
-      "refactor",
-      "perf",
-      "test",
-      "chore",
-      "revert",
-    ];
-    return validTypes.includes(type) ? type : "other";
+    return classifyCommitMessage(message);
   }
 
   private getBranchType(name: string): any {
-    // Clean name by removing remotes/ and origin/ prefixes for classification
-    const cleanName = name
-      .replace(/^remotes\//, "")
-      .replace(/^origin\//, "")
-      .replace(/^[^/]+\//, (match) => {
-        // If it still looks like a remote (e.g., 'upstream/'), remove it
-        const commonRemotes = ["origin/", "upstream/", "github/"];
-        return commonRemotes.includes(match) ? "" : match;
-      });
-
-    if (cleanName === "main" || cleanName === "master") return "main";
-    if (cleanName === "develop" || cleanName === "dev") return "develop";
-    if (cleanName.startsWith("feature/")) return "feature";
-    if (cleanName.startsWith("release/")) return "release";
-    if (cleanName.startsWith("hotfix/")) return "hotfix";
-    return "custom";
+    return classifyBranchName(name);
   }
 
   private getBranchColor(name: string): string {
@@ -1627,52 +1593,14 @@ export class GitService {
   }
 
   async executeRawCommand(repoPath: string, command: string): Promise<{ success: boolean; stdout: string; stderr: string }> {
-    // Basic sanitization: split by spaces but respect quotes
-    const args = command.trim().split(/\s+(?=(?:[^"]*"[^"]*")*[^"]*$)/).map(arg => arg.replace(/^"|"$/g, ''));
-    
-    // If command starts with 'git', remove it
-    if (args[0] === 'git') {
-      args.shift();
-    }
-
-    if (args.length === 0) {
-      return { success: false, stdout: '', stderr: 'Empty command' };
-    }
-
-    // 1. Security: Command Whitelist (Strictly block aliases and dangerous subcommands)
-    const ALLOWED_COMMANDS = new Set([
-      "status", "log", "fetch", "pull", "push", "checkout", "branch", 
-      "stash", "tag", "commit", "add", "diff", "reset", "restore", 
-      "switch", "merge", "rebase", "cherry-pick", "revert", "clean", 
-      "remote", "show", "rev-parse", "ls-files", "ls-tree"
-    ]);
-
-    const subcommand = args[0];
-    if (!ALLOWED_COMMANDS.has(subcommand)) {
-      return { 
-        success: false, 
-        stdout: '', 
-        stderr: `Security Error: Command '${subcommand}' is not allowed.` 
-      };
-    }
-
-    // 2. Security: Block configuration overrides and aliases
-    const hasDangerousFlags = args.some(arg => 
-      arg === '-c' || arg.startsWith('--config') || 
-      arg.startsWith('--exec-path') || arg.startsWith('--work-tree') ||
-      arg.startsWith('--git-dir')
-    );
-
-    if (hasDangerousFlags) {
-      return { 
-        success: false, 
-        stdout: '', 
-        stderr: `Security Error: Global flag overrides are blocked.` 
-      };
+    // Security: validate subcommand whitelist and reject dangerous global overrides
+    const validation = validateRawGitCommand(command);
+    if (!validation.ok) {
+      return { success: false, stdout: '', stderr: validation.error };
     }
 
     try {
-      const stdout = await this.run(args, repoPath);
+      const stdout = await this.run(validation.args, repoPath);
       return { success: true, stdout, stderr: '' };
     } catch (error: any) {
       return { success: false, stdout: '', stderr: error.message || 'Unknown error' };

@@ -1,3 +1,7 @@
+> **Archived:** This proposal was written for a different hackathon (Google Cloud / partner-track event). It is kept for history only and does not describe the Zyrelyx Global AI Hackathon submission. See [SUBMISSION.md](../../SUBMISSION.md) for the current submission.
+
+---
+
 Here is the content formatted in clean, organized Markdown:
 About the Challenge
 

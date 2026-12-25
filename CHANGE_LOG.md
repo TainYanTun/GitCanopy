@@ -1,3 +1,25 @@
+## [1.4.0] - 2026-12-25
+
+### Mycelia Agent Hardening
+- **Bounded Multi-Step Tool Loop:** Natural-language turns now run up to 5 tool executions, feeding each result or error back to the model, and finish with a forced no-tools summary turn.
+- **Per-Step Trace:** Each tool call is shown live in the Mycelia pane and attached to the finished message with tool name, arguments, status, duration, and error.
+- **Cancellation & Timeouts:** Added a Stop control that aborts in-flight AI requests; MCP handshake/discovery time out after 30s and tool calls after 45s (`GITCANOPY_MCP_TIMEOUT_MS`). AI requests time out after 120s with retry/backoff on `429`/`503`.
+- **Persistent Chat History:** Conversations and step traces are stored per repository in `chat-history.json`, restored on reopen, and cleared with `@clear`.
+- **Provider Parity:** Agent tool-calling now works with Gemini, OpenAI, and Claude, with provider-appropriate tool schemas.
+- **Graceful Failure Handling:** Tool errors are returned to the model for recovery; if the model fails mid-turn, the last tool result is summarized or shown raw with a notice.
+
+### Fixes & Consistency
+- Persist window size/position across restarts (previously dropped by settings validation).
+- Honor the configured GitLab API URL when creating issues (self-hosted GitLab support).
+- Disconnect the GitLab MCP server when the token is cleared, reconnect cleanly on credential changes, and pass tokens via environment variables instead of process arguments.
+- Refresh MCP tools per server and guard against tool-name collisions between servers.
+- Honor the selected Gemini model instead of silently downgrading Gemini 3 selections to Gemini 2.5.
+- Remove dead settings fields, unused IPC/preload methods, unused service helpers, and the unmounted `StashList` component; correct documentation drift (interactive rebase status, MCP extensibility, model defaults).
+
+### Testing
+- Added a Bun unit suite (48 tests) covering settings validation, AI retries/timeouts/cancellation, provider agent cycles, MCP registry/timeouts/schemas, the bounded agent loop, direct `@tool` parsing, raw-command whitelisting, classifiers, and chat-history persistence.
+- Made main-process services importable in tests without an Electron runtime (lazy Electron resolution; pure helper modules).
+
 ## [1.3.0] - 2026-05-26
 
 ### Mycelia AI Agent (New Core Feature)

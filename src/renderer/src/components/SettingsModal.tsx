@@ -227,7 +227,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ visible, onClose, 
                         <div className="space-y-1">
                           <label className="text-xs font-bold opacity-70">Gemini Model</label>
                           <select
-                            value={settings.geminiModel || 'gemini-3-flash'}
+                            value={settings.geminiModel || 'gemini-2.5-flash'}
                             onChange={(e) => setSettings({ ...settings, geminiModel: e.target.value })}
                             className="w-full bg-zed-bg dark:bg-zed-dark-bg border border-zed-border dark:border-zed-dark-border rounded px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-zed-accent dark:text-zed-dark-text"
                           >
@@ -328,7 +328,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ visible, onClose, 
                 </div>
               </div>
             )}
-             {/* Other tabs can be empty placeholders or minimal implementations for now */}
              {activeTab === 'github' && (
                 <div className="space-y-6">
                   <div>

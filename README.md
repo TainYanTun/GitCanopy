@@ -7,7 +7,7 @@
 **Stop managing Git. Start engineering.** 
 GitCanopy combines high-performance visualization with a cognitive AI engine to automate commit hygiene, resolve complex conflicts, and audit code quality in real-time.
 
-[![Version](https://img.shields.io/badge/version-1.3.0_Stable-1f2937?style=flat&logo=git)](https://github.com/TainYanTun/GitCanopy/releases)
+[![Version](https://img.shields.io/badge/version-1.4.0_Stable-1f2937?style=flat&logo=git)](https://github.com/TainYanTun/GitCanopy/releases)
 [![AI Engine](https://img.shields.io/badge/AI-Gemini%20%7C%20OpenAI%20%7C%20Claude-7c3aed?style=flat)](documentation.md)
 [![Build](https://img.shields.io/badge/build-passing-success?style=flat)](https://github.com/TainYanTun/GitCanopy/actions)
 [![License](https://img.shields.io/badge/license-MIT-blue?style=flat)](LICENSE)
@@ -76,6 +76,18 @@ GitCanopy is an open-source project. You can find the latest installers for macO
 ### 🛠️ Development Setup
 For developers looking to build from source or contribute, please refer to the [Setup Guide](setup.md).
 
+**Verification commands:**
+
+```bash
+bun install
+bun run type-check   # TypeScript across main, preload, renderer
+bun test             # Unit tests (no Electron runtime required)
+bun run lint:js      # ESLint
+bun run build        # Renderer + preload + main builds
+```
+
+The Bun test suite covers settings validation, model selection, AI request/retry/cancellation behaviour, MCP tool registry collisions/timeouts/schema cleaning, the bounded agent loop, command whitelisting, commit/branch classification, and chat-history persistence.
+
 ---
 
 ## 🏗️ System Architecture
@@ -131,28 +143,31 @@ graph TD
 
 ### 🍄 Mycelia & MCP (Model Context Protocol)
 
-GitCanopy v1.3.0 introduces **Mycelia**, an agentic core built on the [Model Context Protocol](https://modelcontextprotocol.io).
+GitCanopy v1.3.0 introduced **Mycelia**, an agentic core built on the [Model Context Protocol](https://modelcontextprotocol.io). v1.4.0 hardens the agent loop and state layer.
 
 - **Native GitLab Integration:** Link your GitLab account to manage issues, merge requests, and pipelines directly from the Mycelia agent pane.
-- **Agentic Reasoning:** Mycelia uses LLMs to plan and execute multi-step tasks (e.g., *"Find the latest failing pipeline on GitLab and summarize the error logs"*).
-- **Extensible Architecture:** Connect any MCP-compliant server to give Mycelia new "superpowers" like database inspection, cloud resource management, or local file system automation.
+- **Bounded Multi-Step Reasoning:** For natural-language requests, Mycelia runs a bounded tool loop (up to **5 tool steps per turn**). Each tool result is fed back to the model so it can decide the next step, and the run ends with a final answer that cannot call further tools. Works with Gemini, OpenAI, and Claude.
+- **Visible Step Trace:** Every tool call appears as a step (`@tool`, arguments, status, duration, error) in the Mycelia pane — both live while running and attached to the finished message.
+- **Resilient Tooling:** MCP tool calls time out after 45s (override with `GITCANOPY_MCP_TIMEOUT_MS`), AI requests time out after 120s with retries/backoff on `429`/`503`, tool errors are fed back to the model for recovery, and a **Stop** control cancels an in-flight turn.
+- **Persistent Memory:** Chat history (including step traces) is persisted per repository in `chat-history.json` and restored across restarts. `@clear` clears the current repository's history.
+- **MCP-Based Architecture:** Mycelia talks to external tools over the Model Context Protocol (stdio transport). GitLab is built in; the MCP service layer is designed so additional stdio servers can be added (only GitLab is configurable from the UI today).
 
 ### 🧠 AI Integration Flow
 
 1.  **Renderer** sends a request (e.g., "Generate Commit Message" or an Agent prompt) via IPC.
 2.  **Main Process** captures the current context (staged diffs, repository state, MCP tool definitions).
 3.  **AI Service** constructs a prompt and selects the provider (Gemini, OpenAI, or Claude).
-4.  **Mycelia Agent** (if invoked) reasons about which MCP tools to call and executes them.
-5.  **External API** processes the request and returns semantic text or tool results.
-6.  **Response** is summarized by the AI and flows back to the UI for user review.
+4.  **Mycelia Agent** (if invoked) reasons about which MCP tools to call, executes them in a bounded loop (max 5 steps), and records a per-step trace.
+5.  **External API** processes the request and returns semantic text or tool results; tool results are fed back to the model for the next step.
+6.  **Response** is summarized by the AI, persisted with the chat history, and flows back to the UI for user review.
 
 ---
 
 ## 🗺️ Roadmap
 
 - [ ] **Visual Interactive Rebase:** Drag-and-drop history management and rewriting.
-- [ ] **Conflict Resolution UI:** Advanced tools for solving complex merges.
-- [ ] **Ecosystem Integration:** First-class support for GitHub, GitLab, and Bitbucket.
+- [x] **Conflict Resolution UI:** Advanced tools for solving complex merges.
+- [ ] **Ecosystem Integration:** First-class support for GitHub, GitLab, and Bitbucket. (GitHub Actions and GitLab MCP integrations exist today; Bitbucket is not supported yet.)
 - [ ] **Extensibility:** Custom themes and commit classification plugin system.
 
 ---

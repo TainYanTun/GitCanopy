@@ -4,18 +4,12 @@ import { safeStorage } from 'electron';
 import { AppSettings } from '../../shared/types';
 import { getAppDataPath, safeJsonParse } from '../utils';
 import { logError } from './logger-service';
+import { validateSettings } from './settings-validation';
 
 export class SettingsService {
   private settingsPath: string;
   private defaultSettings: AppSettings = {
     theme: 'system',
-    maxCommits: 1000,
-    autoRefresh: true,
-    refreshInterval: 5000,
-    showAuthor: true,
-    showTimestamp: true,
-    compactMode: false,
-    colorBlindMode: false,
     recentRepositories: [],
     geminiModel: 'gemini-2.5-flash',
   };
@@ -90,7 +84,7 @@ export class SettingsService {
       }
 
       // Validate settings before saving
-      const validatedSettings = this.validateSettings(settingsToSave);
+      const validatedSettings = validateSettings(settingsToSave);
 
       writeFileSync(this.settingsPath, JSON.stringify(validatedSettings, null, 2));
     } catch (error) {
@@ -128,80 +122,6 @@ export class SettingsService {
     }
   }
 
-  private validateSettings(settings: AppSettings): AppSettings {
-    const validated: AppSettings = {
-      theme: ['light', 'dark', 'system'].includes(settings.theme) ? settings.theme : 'system',
-      maxCommits: Math.max(100, Math.min(settings.maxCommits || 1000, 50000)),
-      autoRefresh: Boolean(settings.autoRefresh),
-      refreshInterval: Math.max(1000, Math.min(settings.refreshInterval || 5000, 60000)),
-      showAuthor: Boolean(settings.showAuthor),
-      showTimestamp: Boolean(settings.showTimestamp),
-      compactMode: Boolean(settings.compactMode),
-      colorBlindMode: Boolean(settings.colorBlindMode),
-      recentRepositories: Array.isArray(settings.recentRepositories)
-        ? settings.recentRepositories.filter(r => typeof r === 'string').slice(0, 10)
-        : [],
-    };
-
-    // Preserve GitHub token if present (it's already encrypted if it was supposed to be)
-    if (settings.githubToken && typeof settings.githubToken === 'string') {
-        validated.githubToken = settings.githubToken;
-    }
-    if (settings.githubTokenCreated && typeof settings.githubTokenCreated === 'number') {
-        validated.githubTokenCreated = settings.githubTokenCreated;
-    }
-    if (settings.lastSeenVersion && typeof settings.lastSeenVersion === 'string') {
-        validated.lastSeenVersion = settings.lastSeenVersion;
-    }
-
-    if (settings.gitlabToken && typeof settings.gitlabToken === 'string') {
-        validated.gitlabToken = settings.gitlabToken;
-    }
-    if (settings.gitlabApiUrl && typeof settings.gitlabApiUrl === 'string') {
-        validated.gitlabApiUrl = settings.gitlabApiUrl;
-    }
-    if (settings.gitlabAgentId && typeof settings.gitlabAgentId === 'string') {
-        validated.gitlabAgentId = settings.gitlabAgentId;
-    }
-    if (settings.gitlabProjectPath && typeof settings.gitlabProjectPath === 'string') {
-        validated.gitlabProjectPath = settings.gitlabProjectPath;
-    }
-    if (settings.gitlabProjectId && typeof settings.gitlabProjectId === 'string') {
-        validated.gitlabProjectId = settings.gitlabProjectId;
-    }
-
-    if (settings.aiProvider && ['gemini', 'openai', 'claude'].includes(settings.aiProvider)) {
-        validated.aiProvider = settings.aiProvider;
-    }
-
-    if (settings.aiApiKey && typeof settings.aiApiKey === 'string') {
-        validated.aiApiKey = settings.aiApiKey;
-    }
-
-    // Preserve AI Model selections
-    if (settings.geminiModel && typeof settings.geminiModel === 'string') {
-        validated.geminiModel = settings.geminiModel;
-    }
-    if (settings.openaiModel && typeof settings.openaiModel === 'string') {
-        validated.openaiModel = settings.openaiModel;
-    }
-    if (settings.claudeModel && typeof settings.claudeModel === 'string') {
-        validated.claudeModel = settings.claudeModel;
-    }
-    if (settings.openaiApiKey && typeof settings.openaiApiKey === 'string') {
-        validated.openaiApiKey = settings.openaiApiKey;
-    }
-    if (settings.claudeApiKey && typeof settings.claudeApiKey === 'string') {
-        validated.claudeApiKey = settings.claudeApiKey;
-    }
-
-    return validated;
-  }
-
-  resetToDefaults(): Promise<void> {
-    return this.saveSettings(this.defaultSettings);
-  }
-
   async addRecentRepository(path: string): Promise<void> {
     const settings = await this.getSettings();
     let recent = settings.recentRepositories || [];
@@ -214,15 +134,5 @@ export class SettingsService {
     recent = recent.slice(0, 10); // Keep max 10 recent repositories
 
     await this.saveSettings({ ...settings, recentRepositories: recent });
-  }
-
-  async getRecentRepositories(): Promise<string[]> {
-    const settings = await this.getSettings();
-    return settings.recentRepositories || [];
-  }
-
-  async clearRecentRepositories(): Promise<void> {
-    const settings = await this.getSettings();
-    await this.saveSettings({ ...settings, recentRepositories: [] });
   }
 }

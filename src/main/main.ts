@@ -9,7 +9,7 @@ import {
 } from "electron";
 import * as path from "path";
 import * as fs from "fs";
-import { isDev, checkGitInstallation } from "./utils";
+import { isDev, checkGitInstallation, getAppDataPath } from "./utils";
 import { GitService } from "./services/git-service";
 import { RepositoryWatcher } from "./services/repository-watcher";
 import { SettingsService } from "./services/settings-service";
@@ -19,8 +19,9 @@ import { GitHubService } from "./services/github-service";
 import { AiService } from "./services/ai-service";
 import { GitLabAgentService } from "./services/gitlab-duo-service";
 import { McpService } from "./services/mcp-service";
+import { ChatHistoryService } from "./services/chat-history-service";
 import { logInfo, logError, logWarn } from "./services/logger-service";
-import { CommitFilterOptions } from "../shared/types";
+import { AppSettings, CommitFilterOptions } from "../shared/types";
 
 class GitCanopyApp {
   private mainWindow: BrowserWindow | null = null;
@@ -33,6 +34,8 @@ class GitCanopyApp {
   private aiService: AiService;
   private gitLabAgentService: GitLabAgentService;
   private mcpService: McpService;
+  private chatHistoryService: ChatHistoryService;
+  private activeAgentAbort: AbortController | null = null;
 
   constructor() {
     this.authService = new AuthService();
@@ -44,6 +47,7 @@ class GitCanopyApp {
     this.aiService = new AiService();
     this.gitLabAgentService = new GitLabAgentService();
     this.mcpService = new McpService();
+    this.chatHistoryService = new ChatHistoryService(path.join(getAppDataPath(), "chat-history.json"));
     this.gitLabAgentService.setMcpService(this.mcpService);
     
     // Listen for MCP tools updates and forward to renderer
@@ -184,7 +188,7 @@ class GitCanopyApp {
 
   private async createWindow(): Promise<void> {
     const settings = await this.settingsService.getSettings();
-    const windowState = (settings as any).windowState || {
+    const windowState = settings.windowState || {
       width: 1400,
       height: 900,
       x: undefined,
@@ -254,7 +258,7 @@ class GitCanopyApp {
         await this.settingsService.saveSettings({
           ...currentSettings,
           windowState: bounds,
-        } as any);
+        });
       }
     });
 
@@ -422,11 +426,6 @@ class GitCanopyApp {
     ipcMain.handle("get-status", (_, repoPath: string) =>
       this.gitService.getStatus(repoPath),
     );
-    ipcMain.handle("clone", async (event, url: string, targetPath: string) =>
-      this.gitService.clone(url, targetPath, (progress) => {
-        event.sender.send("clone-progress", progress);
-      }),
-    );
     ipcMain.handle("clone-to-parent", async (event, url: string, parentPath: string) =>
       this.gitService.cloneToParent(url, parentPath, (progress) => {
         event.sender.send("clone-progress", progress);
@@ -484,9 +483,6 @@ class GitCanopyApp {
     });
     ipcMain.handle("get-branches", (_, repoPath: string) =>
       this.gitService.getBranches(repoPath),
-    );
-    ipcMain.handle("get-current-head", (_, repoPath: string) =>
-      this.gitService.getCurrentHead(repoPath),
     );
     ipcMain.handle(
       "checkout-branch",
@@ -615,15 +611,7 @@ class GitCanopyApp {
         throw new Error("No staged changes found. Please stage your changes first.");
       }
 
-      const settings = await this.settingsService.getSettings();
-      const provider = settings.aiProvider || 'gemini';
-      const apiKey = provider === 'gemini' ? settings.aiApiKey : 
-                     provider === 'openai' ? settings.openaiApiKey : 
-                     settings.claudeApiKey;
-      const model = provider === 'gemini' ? settings.geminiModel :
-                    provider === 'openai' ? settings.openaiModel :
-                    settings.claudeModel;
-
+      const { provider, apiKey, model } = await this.resolveAiConfig();
       if (!apiKey) {
         throw new Error(`AI API Key for ${provider} not found. Please configure it in Settings.`);
       }
@@ -632,15 +620,7 @@ class GitCanopyApp {
     });
 
     ipcMain.handle("resolve-conflict-with-ai", async (_, current: string, incoming: string, instruction?: string) => {
-      const settings = await this.settingsService.getSettings();
-      const provider = settings.aiProvider || 'gemini';
-      const apiKey = provider === 'gemini' ? settings.aiApiKey : 
-                     provider === 'openai' ? settings.openaiApiKey : 
-                     settings.claudeApiKey;
-      const model = provider === 'gemini' ? settings.geminiModel :
-                    provider === 'openai' ? settings.openaiModel :
-                    settings.claudeModel;
-
+      const { provider, apiKey, model } = await this.resolveAiConfig();
       if (!apiKey) {
         throw new Error(`AI API Key for ${provider} not found. Please configure it in Settings.`);
       }
@@ -648,15 +628,7 @@ class GitCanopyApp {
     });
 
     ipcMain.handle("git:explain-diff", async (_, diff: string) => {
-      const settings = await this.settingsService.getSettings();
-      const provider = settings.aiProvider || 'gemini';
-      const apiKey = provider === 'gemini' ? settings.aiApiKey : 
-                     provider === 'openai' ? settings.openaiApiKey : 
-                     settings.claudeApiKey;
-      const model = provider === 'gemini' ? settings.geminiModel :
-                    provider === 'openai' ? settings.openaiModel :
-                    settings.claudeModel;
-
+      const { provider, apiKey, model } = await this.resolveAiConfig();
       if (!apiKey) {
         throw new Error(`AI API Key for ${provider} not found. Please configure it in Settings.`);
       }
@@ -669,15 +641,7 @@ class GitCanopyApp {
         throw new Error("No staged changes found to review.");
       }
 
-      const settings = await this.settingsService.getSettings();
-      const provider = settings.aiProvider || 'gemini';
-      const apiKey = provider === 'gemini' ? settings.aiApiKey : 
-                     provider === 'openai' ? settings.openaiApiKey : 
-                     settings.claudeApiKey;
-      const model = provider === 'gemini' ? settings.geminiModel :
-                    provider === 'openai' ? settings.openaiModel :
-                    settings.claudeModel;
-
+      const { provider, apiKey, model } = await this.resolveAiConfig();
       if (!apiKey) {
         throw new Error(`AI API Key for ${provider} not found. Please configure it in Settings.`);
       }
@@ -690,151 +654,71 @@ class GitCanopyApp {
         throw new Error("No staged changes found to audit.");
       }
 
-      const settings = await this.settingsService.getSettings();
-      const provider = settings.aiProvider || 'gemini';
-      const apiKey = provider === 'gemini' ? settings.aiApiKey : 
-                     provider === 'openai' ? settings.openaiApiKey : 
-                     settings.claudeApiKey;
-      const model = provider === 'gemini' ? settings.geminiModel :
-                    provider === 'openai' ? settings.openaiModel :
-                    settings.claudeModel;
-
+      const { provider, apiKey, model } = await this.resolveAiConfig();
       if (!apiKey) {
         throw new Error(`AI API Key for ${provider} not found. Please configure it in Settings.`);
       }
       return this.aiService.auditSecurity(diff, apiKey, provider, model);
     });
 
-    ipcMain.handle("git:trigger-duo-agent", async (_, prompt: string, context: string, history?: any[]) => {
-      const settings = await this.settingsService.getSettings();
+    ipcMain.handle("git:trigger-duo-agent", async (event, prompt: string, context: string, history?: any[]) => {
+      const { settings, provider, apiKey, model } = await this.resolveAiConfig();
       if (!settings.gitlabToken) throw new Error("GitLab Personal Access Token not configured.");
 
-      const provider = settings.aiProvider || 'gemini';
-      const apiKey = provider === 'gemini' ? settings.aiApiKey : 
-                     provider === 'openai' ? settings.openaiApiKey : 
-                     settings.claudeApiKey;
-      const model = provider === 'gemini' ? settings.geminiModel :
-                    provider === 'openai' ? settings.openaiModel :
-                    settings.claudeModel;
-
-      // 1. Initial Call to Agent Service (handles @ commands directly or returns 'processing')
-      const initialResponse = await this.gitLabAgentService.triggerAgent(
-        prompt,
-        context,
-        settings.gitlabToken,
-        history
-      );
-
-      // 2. Direct @ Tool Call Formatting
-      const mcpCallAction = initialResponse.actions?.find(a => a.type === 'mcp_call');
-      if (mcpCallAction && !initialResponse.actions?.find(a => a.type === 'agent_processing')) {
-        let finalMessage = initialResponse.message;
-        
-        if (apiKey) {
-            try {
-                logInfo("App", `Attempting AI summarization for: ${prompt}`);
-                const { tool, result } = mcpCallAction.payload;
-                const formattedMessage = await this.aiService.summarizeAgentResult(
-                    prompt,
-                    tool,
-                    result,
-                    apiKey,
-                    provider,
-                    model
-                );
-                return {
-                    ...initialResponse,
-                    message: formattedMessage
-                };
-            } catch (err: any) {
-                logWarn("App", `AI summarization failed: ${err}`);
-                const providerName = provider.charAt(0).toUpperCase() + provider.slice(1);
-                finalMessage = `${initialResponse.message}\n\n---\n**Notice**: ${providerName} summarization unavailable. ${err.message || "The service may be unreachable or misconfigured."} Showing raw tool output.`;
-            }
-        } else {
-            finalMessage = `${initialResponse.message}\n\n---\n**Note**: Set up your **${provider.toUpperCase()} API Key** in **Settings** to enable AI summarization and formatting for Mycelia tools.`;
-        }
-
-        return {
-            ...initialResponse,
-            message: finalMessage
-        };
+      // Cancel any previous in-flight agent turn and start a fresh cancellation scope
+      if (this.activeAgentAbort) {
+        this.activeAgentAbort.abort();
       }
+      const controller = new AbortController();
+      this.activeAgentAbort = controller;
 
-      // 3. Agentic Loop (for natural language)
-      if (initialResponse.actions?.find(a => a.type === 'agent_processing')) {
-        if (!apiKey) throw new Error(`${provider} API Key not configured for Agent usage.`);
-
-        const geminiTools = this.mcpService.getGeminiTools();
-        const cycleResult = await this.aiService.runAgentCycle(prompt, geminiTools, apiKey, provider, model, context, history);
-
-        // 4. Handle Tool Calling
-        if (cycleResult.toolCall) {
-          const { name, args } = cycleResult.toolCall;
-          
-          if (!args.project_id && settings.gitlabProjectId) {
-              args.project_id = settings.gitlabProjectId;
-          }
-          if (!args.projectId && settings.gitlabProjectId) {
-              args.projectId = settings.gitlabProjectId;
-          }
-          if (!args.project_path && settings.gitlabProjectPath) {
-              args.project_path = settings.gitlabProjectPath;
-          }
-          if (!args.projectPath && settings.gitlabProjectPath) {
-              args.projectPath = settings.gitlabProjectPath;
-          }
-
-          // Validation: Ensure required project IDs are present before execution
-          const allTools = await this.mcpService.getAllTools();
-          const toolDef = allTools.find(t => t.name === name);
-          if (toolDef && toolDef.inputSchema?.required) {
-            const projectFields = ["project_id", "projectId", "project_path", "projectPath"];
-            const requiredProjectField = toolDef.inputSchema.required.find((p: string) => projectFields.includes(p));
-            
-            if (requiredProjectField && !args[requiredProjectField]) {
-              return {
-                message: `I'm trying to use the \`${name}\` tool, but I couldn't find a **Project ID** or **Project Path**. \n\nPlease provide your GitLab Project ID or configure it in **Settings** (top bar) so I can automate this for you.`
-              };
-            }
-          }
-
-          logInfo("App", `Agent executing tool: ${name} with args: ${JSON.stringify(args)}`);
-          const toolResult = await this.mcpService.callTool(name, args);
-          
-          // 5. Final Turn: Summarize results
-          try {
-            const summary = await this.aiService.summarizeAgentResult(prompt, name, toolResult, apiKey, provider, model);
-            
-            return {
-              message: summary,
-              actions: [{ type: 'mcp_call', payload: { tool: name, args, result: toolResult } }]
-            };
-          } catch (err: any) {
-            logWarn("App", `Agent AI summarization failed, returning raw: ${err}`);
-            const providerName = provider.charAt(0).toUpperCase() + provider.slice(1);
-            return {
-              message: `### tool_execution_result: ${name}\n\n${JSON.stringify(toolResult, null, 2)}\n\n---\n**Notice**: ${providerName} summarization unavailable. ${err.message || "I executed the tool successfully, but the summarization service was unreachable."} Showing raw data instead.`,
-              actions: [{ type: 'mcp_call', payload: { tool: name, args, result: toolResult } }]
-            };
-          }
+      try {
+        return await this.gitLabAgentService.chat(
+          prompt,
+          context,
+          {
+            gitlabToken: settings.gitlabToken,
+            aiProvider: provider,
+            aiApiKey: apiKey,
+            aiModel: model,
+            gitlabProjectId: settings.gitlabProjectId,
+            gitlabProjectPath: settings.gitlabProjectPath,
+          },
+          this.aiService,
+          {
+            history,
+            signal: controller.signal,
+            onStep: (step) => {
+              if (!event.sender.isDestroyed()) {
+                event.sender.send("agent:step", step);
+              }
+            },
+          },
+        );
+      } finally {
+        if (this.activeAgentAbort === controller) {
+          this.activeAgentAbort = null;
         }
-
-        return {
-          message: cycleResult.message,
-          actions: []
-        };
       }
-
-      return initialResponse;
     });
 
-
-    ipcMain.handle("git:check-duo-agent-status", async () => {
-      const settings = await this.settingsService.getSettings();
-      if (!settings.gitlabToken) return false;
-      return true;
+    ipcMain.handle("git:cancel-agent", () => {
+      if (this.activeAgentAbort) {
+        this.activeAgentAbort.abort();
+        this.activeAgentAbort = null;
+      }
     });
+
+    // Mycelia persisted per-repository chat history
+    ipcMain.handle("agent:get-chat-history", (_, repoPath: string) =>
+      this.chatHistoryService.getHistory(repoPath),
+    );
+    ipcMain.handle("agent:save-chat-history", (_, repoPath: string, messages: any[]) =>
+      this.chatHistoryService.saveHistory(repoPath, messages),
+    );
+    ipcMain.handle("agent:clear-chat-history", (_, repoPath: string) =>
+      this.chatHistoryService.clearHistory(repoPath),
+    );
 
     ipcMain.handle("git:create-gitlab-issue", async (_, title: string, description: string) => {
       const settings = await this.settingsService.getSettings();
@@ -845,20 +729,13 @@ class GitCanopyApp {
         title,
         description,
         settings.gitlabToken,
-        settings.gitlabProjectId
+        settings.gitlabProjectId,
+        settings.gitlabApiUrl
       );
     });
 
     ipcMain.handle("git:get-team-pulse", async (_, stats: any[]) => {
-      const settings = await this.settingsService.getSettings();
-      const provider = settings.aiProvider || 'gemini';
-      const apiKey = provider === 'gemini' ? settings.aiApiKey : 
-                     provider === 'openai' ? settings.openaiApiKey : 
-                     settings.claudeApiKey;
-      const model = provider === 'gemini' ? settings.geminiModel :
-                    provider === 'openai' ? settings.openaiModel :
-                    settings.claudeModel;
-
+      const { provider, apiKey, model } = await this.resolveAiConfig();
       if (!apiKey) {
         throw new Error(`AI API Key for ${provider} not found. Please configure it in Settings.`);
       }
@@ -866,15 +743,7 @@ class GitCanopyApp {
     });
 
     ipcMain.handle("translate-natural-language-to-git", async (_, query: string, context: string) => {
-      const settings = await this.settingsService.getSettings();
-      const provider = settings.aiProvider || 'gemini';
-      const apiKey = provider === 'gemini' ? settings.aiApiKey : 
-                     provider === 'openai' ? settings.openaiApiKey : 
-                     settings.claudeApiKey;
-      const model = provider === 'gemini' ? settings.geminiModel :
-                    provider === 'openai' ? settings.openaiModel :
-                    settings.claudeModel;
-
+      const { provider, apiKey, model } = await this.resolveAiConfig();
       if (!apiKey) {
         throw new Error(`AI API Key for ${provider} not found. Please configure it in Settings.`);
       }
@@ -882,15 +751,7 @@ class GitCanopyApp {
     });
 
     ipcMain.handle("git:analyze-error", async (_, error: string, context: string) => {
-      const settings = await this.settingsService.getSettings();
-      const provider = settings.aiProvider || 'gemini';
-      const apiKey = provider === 'gemini' ? settings.aiApiKey : 
-                     provider === 'openai' ? settings.openaiApiKey : 
-                     settings.claudeApiKey;
-      const model = provider === 'gemini' ? settings.geminiModel :
-                    provider === 'openai' ? settings.openaiModel :
-                    settings.claudeModel;
-
+      const { provider, apiKey, model } = await this.resolveAiConfig();
       if (!apiKey) {
         throw new Error(`AI API Key for ${provider} not found. Please configure it in Settings.`);
       }
@@ -1005,14 +866,20 @@ class GitCanopyApp {
        const oldSettings = await this.settingsService.getSettings();
        await this.settingsService.saveSettings(settings);
 
-       // Reconnect GitLab MCP if token or API URL changed
-       if (settings.gitlabToken && (settings.gitlabToken !== oldSettings.gitlabToken || settings.gitlabApiUrl !== oldSettings.gitlabApiUrl)) {
-         logInfo("App", "GitLab configuration updated, reconnecting MCP...");
-         this.mcpService.connectGitLab(settings.gitlabToken, settings.gitlabApiUrl).catch(err => {
-           logError("App", `Auto-reconnect GitLab MCP failed: ${err}`);
-         });
+       // Reconnect (or disconnect) GitLab MCP whenever credentials or API URL change
+       const tokenChanged = settings.gitlabToken !== oldSettings.gitlabToken;
+       const apiUrlChanged = settings.gitlabApiUrl !== oldSettings.gitlabApiUrl;
+       if (tokenChanged || apiUrlChanged) {
+         if (settings.gitlabToken) {
+           logInfo("App", "GitLab configuration updated, reconnecting MCP...");
+           this.mcpService.connectGitLab(settings.gitlabToken, settings.gitlabApiUrl).catch(err => {
+             logError("App", `Auto-reconnect GitLab MCP failed: ${err}`);
+           });
+         } else {
+           logInfo("App", "GitLab token cleared, disconnecting MCP...");
+           this.mcpService.disconnectServer("gitlab");
+         }
        }
-       return;
      });
     ipcMain.handle("git:get-global-config", (_, key: string) =>
       this.gitService.getGlobalConfig(key),
@@ -1025,11 +892,9 @@ class GitCanopyApp {
     );
     ipcMain.handle("git:set-local-config", (_, repoPath: string, key: string, value: string) =>
       this.gitService.setLocalConfig(repoPath, key, value),
-    );    ipcMain.handle("execute-raw-git-command", (_, repoPath: string, command: string) =>
-      this.gitService.executeRawCommand(repoPath, command),
     );
-    ipcMain.handle("clear-recent-repositories", () =>
-      this.settingsService.clearRecentRepositories(),
+    ipcMain.handle("execute-raw-git-command", (_, repoPath: string, command: string) =>
+      this.gitService.executeRawCommand(repoPath, command),
     );
 
     // Utility
@@ -1060,10 +925,35 @@ class GitCanopyApp {
     ipcMain.handle("auth-cancel", () => this.authService.cancelAuth());
 
     // MCP
-    ipcMain.handle("mcp:connect-server", (_, config) => this.mcpService.connectServer(config));
     ipcMain.handle("mcp:get-all-tools", () => this.mcpService.getAllTools());
     ipcMain.handle("mcp:get-servers", () => this.mcpService.getServers());
-    ipcMain.handle("mcp:call-tool", (_, toolName, args) => this.mcpService.callTool(toolName, args));
+  }
+
+  /**
+   * Resolves the active AI provider, API key and model from settings.
+   * All AI IPC handlers go through this single helper.
+   */
+  private async resolveAiConfig(): Promise<{
+    settings: AppSettings;
+    provider: "gemini" | "openai" | "claude";
+    apiKey?: string;
+    model?: string;
+  }> {
+    const settings = await this.settingsService.getSettings();
+    const provider = settings.aiProvider || "gemini";
+    const apiKey =
+      provider === "gemini"
+        ? settings.aiApiKey
+        : provider === "openai"
+          ? settings.openaiApiKey
+          : settings.claudeApiKey;
+    const model =
+      provider === "gemini"
+        ? settings.geminiModel
+        : provider === "openai"
+          ? settings.openaiModel
+          : settings.claudeModel;
+    return { settings, provider, apiKey, model };
   }
 
   private async handleSelectRepository(): Promise<any> {

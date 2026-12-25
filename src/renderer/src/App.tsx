@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
-import { ConfigProvider, theme, App as AntdApp } from "antd";
+import { ConfigProvider, theme as antdTheme } from "antd";
 import { Repository } from "../../shared/types";
 import { WelcomeScreen } from "./components/WelcomeScreen";
 import { MainLayout } from "./components/MainLayout";
@@ -312,7 +312,7 @@ const App: React.FC = () => {
   return (
     <ConfigProvider
       theme={{
-        algorithm: isDark ? theme.darkAlgorithm : theme.defaultAlgorithm,
+        algorithm: isDark ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm,
       }}
     >
         <ErrorBoundary>

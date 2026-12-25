@@ -67,26 +67,12 @@
 - [x] **MCP Service** - Handshakes and executes tools from external servers
 - [x] **SettingsService** - Manages app configuration and API keys
 
-### 🎯 Next Steps to Complete
+### 🎯 Roadmap / Known Gaps
 
-1. **Enhanced Git Integration**:
-   - Implement commit graph layout algorithms
-   - Add branch lane assignment logic
-
-2. **D3.js Visualization**:
-   - Create interactive commit graph component
-   - Implement zoom, pan, and selection features
-   - Add semantic coloring for commit types
-
-3. **Performance Optimization**:
-   - Implement virtual scrolling for large repos
-   - Add progressive loading and caching
-   - Optimize rendering for 10k+ commits
-
-4. **UI Polish**:
-   - Add remaining components (CommitDetails, Toolbar, etc.)
-   - Implement dark/light theme switching
-   - Add keyboard shortcuts and accessibility
+- **Visual Interactive Rebase:** planned, not yet shipped (only rebase-in-progress detection/status exists).
+- **Additional MCP servers:** the MCP service layer supports stdio servers, but only the built-in GitLab server is configurable from the UI.
+- **Bitbucket integration:** not supported.
+- **Multi-agent orchestration:** Mycelia is a single agent with a bounded multi-step tool loop, not a multi-agent system.
 
 ## 🤖 Agent & MCP Setup
 
@@ -97,16 +83,13 @@ To enable the **Mycelia Agent**, you need to configure at least one AI provider 
 2. Open GitCanopy **Settings (⌘,)** -> **AI Assistant**.
 3. Select your provider and enter the API Key.
 
-### 2. MCP Servers (e.g., GitLab)
-GitCanopy supports the Model Context Protocol to extend Mycelia's capabilities.
-1. Install an MCP server (e.g., `@modelcontextprotocol/server-gitlab`).
-2. In GitCanopy **Settings** -> **Mycelia Agent**, add the server configuration:
-   - **Name:** GitLab
-   - **Transport:** stdio
-   - **Command:** `npx`
-   - **Args:** `["-y", "@modelcontextprotocol/server-gitlab"]`
-   - **Env:** `{"GITLAB_PERSONAL_ACCESS_TOKEN": "your_token_here"}`
-3. Restart the agent to handshake and discover tools.
+### 2. GitLab MCP Server
+GitCanopy launches the GitLab MCP server (`npx -y @zereight/mcp-gitlab`) automatically using the Model Context Protocol over stdio.
+1. Open GitCanopy **Settings (⌘,)** -> **GitLab**.
+2. Enter your GitLab Personal Access Token, optional API URL (for self-hosted GitLab), and Project ID/Path.
+3. Saving settings reconnects the MCP server and discovers its tools; clearing the token disconnects it.
+
+The MCP service layer supports additional stdio servers, but they are not yet configurable from the UI.
 
 ## 🛠️ Development Commands
 
@@ -125,6 +108,7 @@ bun run build:renderer # Build only renderer
 bun run lint         # Run ESLint
 bun run lint:fix     # Fix ESLint issues automatically
 bun run type-check   # Run TypeScript compiler checks
+bun test             # Run unit tests (Bun, no Electron runtime required)
 
 # Packaging
 bun run pack         # Create platform-specific package (no installer)
@@ -225,14 +209,13 @@ bun install
 
 ## 🎯 Current State Summary
 
-The project is **75% ready** with:
+GitCanopy v1.4.0 is a complete, packaged Electron application featuring:
 
-✅ **Complete architecture and tooling setup**
-✅ **Basic Electron app that can select and display repository info**  
-✅ **Secure IPC communication between processes**
-✅ **Modern React with TypeScript and Tailwind**
-✅ **Git integration foundation**
+✅ **Railway commit graph** with lane-persistent layout and virtualized rendering
+✅ **Full Git workflow:** staging, commits, branches, stashes, conflict resolution, push/pull, reflog
+✅ **AI integration** (Gemini, OpenAI, Claude): commit messages, code review, security audit, conflict resolution, natural-language Git commands
+✅ **Mycelia agent:** bounded multi-step MCP tool loop (max 5 steps), visible per-step trace, cancellation and timeouts, persisted per-repository chat history
+✅ **GitLab integration:** issues, merge requests, pipelines via the GitLab MCP server, plus self-hosted GitLab support
+✅ **Security:** encrypted token storage (`safeStorage`), repository path allow-listing, raw-command whitelist, sensitive-file staging guard
 
-🚧 **Still needed**: D3.js graph implementation, advanced Git parsing, performance optimizations
-
-This is an excellent foundation that can be iteratively built upon!
+See [README.md](README.md), [documentation.md](documentation.md), and [CHANGE_LOG.md](CHANGE_LOG.md) for details.

@@ -1,12 +1,12 @@
 # GitCanopy Documentation
 
-GitCanopy is a hyper-minimalist, high-performance Git visualizer and client designed for professional engineers. It transforms the traditional Git client into an intelligent development partner by deeply integrating **Google Gemini** into the core version control lifecycle.
+GitCanopy is a hyper-minimalist, high-performance Git visualizer and client designed for professional engineers. It transforms the traditional Git client into an intelligent development partner by deeply integrating **Google Gemini** (with OpenAI and Claude supported) into the core version control lifecycle.
 
 ---
 
 ## 🧠 The Cognitive Engine
 
-GitCanopy is built around the philosophy that **tools should understand code, not just text**. I leverage the Gemini 3 model (and support OpenAI/Claude) to provide three distinct cognitive services:
+GitCanopy is built around the philosophy that **tools should understand code, not just text**. The configured AI provider (Google Gemini by default, with OpenAI and Claude supported) powers three distinct cognitive services:
 
 ### 1. Quality Reviewer (Pre-Commit Audit)
 Before you commit code, GitCanopy acts as a virtual Senior Engineer. It scans your staged diffs and generates a comprehensive quality report.
@@ -33,11 +33,12 @@ The AI synthesizes a new block of code that satisfies both requirements, turning
 
 ### 1. Model Context Protocol (MCP) Support
 Mycelia is built on the **Model Context Protocol**, an open standard that allows AI models to safely and structuredly interact with external tools. 
-- **Tool Discovery:** Mycelia automatically discovers available tools from connected MCP servers.
-- **Dynamic Execution:** Using LLM reasoning, Mycelia determines which tools to call, what parameters are needed, and how to sequence them to fulfill your request.
+- **Tool Discovery:** Mycelia automatically discovers available tools from connected MCP servers. Tools are tracked per server; a tool name collision across servers is rejected rather than silently overwriting the first registration.
+- **Dynamic Execution:** Using LLM reasoning, Mycelia determines which tools to call, what parameters are needed, and how to sequence them. Natural-language turns run a **bounded multi-step loop** (maximum 5 tool executions): each tool result (or tool error) is fed back to the model for the next decision, and the loop ends with a final no-tools turn so the model must produce an answer.
+- **Guardrails:** MCP calls time out after 45 seconds by default (`GITCANOPY_MCP_TIMEOUT_MS` overrides this), AI requests time out after 120 seconds with retries/backoff on `429`/`503`, and the Stop control cancels an in-flight turn between steps or during a request.
 
 ### 2. GitLab Agent Integration
-Version 1.3.0 introduces native support for **GitLab**. By linking your account, Mycelia becomes your personal GitLab operator:
+Version 1.3.0 introduced native support for **GitLab**; v1.4.0 adds the bounded multi-step agent loop, persisted chat history, and resilience guardrails. By linking your account, Mycelia becomes your personal GitLab operator:
 - **Issue Management:** Query, create, and comment on issues without leaving the app.
 - **Merge Requests:** Inspect MR status, review changes, and manage approvals.
 - **CI/CD Control:** Trigger pipelines and monitor build status via natural language.
@@ -45,11 +46,36 @@ Version 1.3.0 introduces native support for **GitLab**. By linking your account,
 ### 3. Agentic Chat Interface
 Access the Mycelia pane to engage in a context-aware dialogue.
 - **Natural Language Intents:** "What's the status of the login-fix issue on GitLab?" or "Create a new issue for the bug I just found."
-- **Short-term Memory:** Mycelia maintains conversation context throughout your active session, allowing for follow-up questions and complex, multi-turn reasoning.
-- **Professional Summarization:** Mycelia doesn't just show raw JSON. It uses your configured AI provider to transform tool outputs into structured, beautiful Markdown reports.
+- **Persistent Per-Repository Memory:** Conversation history (including step traces) is stored in `chat-history.json` under the app data directory, keyed by repository path, and restored when you reopen the repo. The last 10 messages are sent as model context; `@clear` clears the current repository's history.
+- **Visible Step Trace:** Every tool execution is shown as a step with tool name, arguments, status (`OK`/`FAILED`), duration, and error message — live while the turn runs and attached to the finished message.
+- **Professional Summarization:** Mycelia doesn't just show raw JSON. It uses your configured AI provider to transform tool outputs into structured, beautiful Markdown reports. If summarization fails, the raw tool output is shown with a notice instead of losing the result.
+- **Provider Support:** Agent tool-calling works with Gemini, OpenAI, and Claude (selected in Settings → AI Assistant).
 - **Standardized Loading States:** High-fidelity spinners and skeleton loaders provide real-time feedback during long-running agentic tasks.
 
 ---
+
+## 🛡️ Error Handling & Resilience
+
+- **Agent loop limits:** At most 5 tool executions per user turn; the final turn disables tools so the model summarizes instead of looping indefinitely.
+- **Tool failures:** MCP tool errors are captured in the step trace and returned to the model as tool feedback so it can retry or explain the failure. If the model itself fails mid-turn, the last tool result is summarized (or shown raw) with a notice.
+- **Timeouts & retries:** MCP handshake/discovery requests time out after 30s; tool calls after 45s (`GITCANOPY_MCP_TIMEOUT_MS`). AI HTTP requests time out after 120s, retry on `429`/`503` with exponential backoff, and abort cleanly when the user presses Stop.
+- **Missing context:** If a tool requires a GitLab project identifier and none is configured, Mycelia asks for it instead of calling the tool with incomplete arguments.
+- **Persistence safety:** Settings and chat history are validated before saving; chat history is written atomically (temp file + rename) and corrupt files fall back to an empty history rather than crashing.
+- **Local security:** API tokens are encrypted with Electron `safeStorage` where available. Raw Git commands are restricted to a subcommand whitelist with dangerous global flags (`-c`, `--config`, `--exec-path`, `--work-tree`, `--git-dir`) blocked. Repository paths must be explicitly allowed, and staging known sensitive files is blocked.
+
+## 🧪 Testing
+
+Run the unit suite with Bun (no Electron runtime needed):
+
+```bash
+bun install
+bun test
+bun run type-check
+bun run lint:js
+bun run build
+```
+
+Coverage includes: settings validation (window state, credentials, model/provider), AI model selection and request retries/timeouts/cancellation, Gemini/OpenAI/Claude agent cycles, MCP tool registry collisions and tool-call timeouts, the bounded agent loop and step trace, direct `@tool` parsing, raw Git command whitelisting, commit/branch classification, and per-repository chat-history persistence.
 
 ## 🏗 Architecture Overview
 
@@ -84,14 +110,14 @@ GitCanopy supports **Gemini** (Primary), **OpenAI**, and **Claude** as backend p
 
 ### 1. Configuration
 Go to **Settings (⌘,)** and navigate to the **AI Assistant** tab.
-- **Provider:** Select Google Gemini (Recommended).
-- **Model:** Choose from a wide range of models including `gemini-2.0-flash`, `gemini-1.5-pro`, and more.
+- **Provider:** Select Google Gemini (Recommended), OpenAI, or Anthropic Claude.
+- **Model:** Choose from the models listed in the Settings dropdown (Gemini defaults to `gemini-2.5-flash`; Gemini 3, 2.0, and 1.5 models are also selectable).
 - **API Key:** Enter your key (it will be encrypted on disk).
 
 ### 2. Mycelia & MCP Setup
 1. Enable the **Mycelia Agent** in the sidebar.
-2. Configure your MCP server endpoints (e.g., GitLab) in the Settings panel.
-3. Mycelia will automatically handshake with these servers to learn their capabilities.
+2. Open **Settings → GitLab** and enter your GitLab Personal Access Token (plus an optional API URL for self-hosted GitLab and your Project ID/Path).
+3. GitCanopy launches and handshakes with the GitLab MCP server automatically. Additional stdio MCP servers are supported by the MCP service layer but are not yet configurable from the UI.
 
 ### 3. Quality Reviewer
 Before you commit, click the purple **"Quality Review"** button in the Source Control header.
@@ -202,5 +228,5 @@ When a merge conflict occurs:
 ## 🎨 Philosophy
 GitCanopy is built on the principle of **"Developer First"** and prioritize speed and data density over decorative UI elements. Every pixel should serve a functional purpose.
 
-**Build Version:** 1.3.0 Stable
+**Build Version:** 1.4.0 Stable
 **Platform:** macOS / Windows / Linux

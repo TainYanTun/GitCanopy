@@ -1,10 +1,21 @@
-import { app } from 'electron';
 import { existsSync, mkdirSync, statSync } from 'fs';
 import { join } from 'path';
+import { tmpdir } from 'os';
 import { exec } from 'child_process';
 import { promisify } from 'util';
 
 const execAsync = promisify(exec);
+
+// Resolve Electron lazily so pure helpers in this module can be imported in tests.
+const getElectronApp = (): any => {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const electron = require('electron');
+    return electron && typeof electron === 'object' ? electron.app : null;
+  } catch {
+    return null;
+  }
+};
 
 // Check if Git is installed
 export const checkGitInstallation = async (): Promise<boolean> => {
@@ -17,11 +28,15 @@ export const checkGitInstallation = async (): Promise<boolean> => {
 };
 
 // Check if running in development mode
-export const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
+export const isDev = process.env.NODE_ENV === 'development' || !(getElectronApp()?.isPackaged ?? false);
 
 // Get user data directory
 export const getUserDataPath = (): string => {
-  return app.getPath('userData');
+  const electronApp = getElectronApp();
+  if (electronApp && typeof electronApp.getPath === 'function') {
+    return electronApp.getPath('userData');
+  }
+  return join(tmpdir(), 'gitcanopy-userdata');
 };
 
 // Get app data directory with subdirectory

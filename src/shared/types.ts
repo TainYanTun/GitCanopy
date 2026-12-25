@@ -180,21 +180,21 @@ export interface GitCommandResult {
   code: number;
 }
 
+export interface WindowState {
+  width: number;
+  height: number;
+  x?: number;
+  y?: number;
+}
+
 export interface AppSettings {
   theme: "light" | "dark" | "system";
-  maxCommits: number;
-  autoRefresh: boolean;
-  refreshInterval: number;
-  showAuthor: boolean;
-  showTimestamp: boolean;
-  compactMode: boolean;
-  colorBlindMode: boolean;
   recentRepositories?: string[];
+  windowState?: WindowState;
   githubToken?: string;
   githubTokenCreated?: number;
   gitlabToken?: string;
   gitlabApiUrl?: string;
-  gitlabAgentId?: string;
   gitlabProjectPath?: string;
   gitlabProjectId?: string;
   lastSeenVersion?: string;
@@ -359,14 +359,6 @@ export interface McpTool {
   inputSchema: any;
 }
 
-export interface McpServerConfig {
-  id: string;
-  name: string;
-  command: string;
-  args?: string[];
-  env?: Record<string, string>;
-}
-
 export interface McpServerStatus {
   id: string;
   name: string;
@@ -374,10 +366,29 @@ export interface McpServerStatus {
   toolCount: number;
 }
 
+/** Maximum number of tool executions Mycelia may perform in a single user turn. */
+export const MAX_AGENT_STEPS = 5;
+
+export interface AgentStep {
+  step: number;
+  tool: string;
+  args?: Record<string, any>;
+  status: "ok" | "error";
+  durationMs: number;
+  error?: string;
+}
+
+export interface AgentResponse {
+  message: string;
+  actions?: any[];
+  steps?: AgentStep[];
+}
+
 export interface ChatMessage {
   role: "user" | "agent";
   content: string;
   timestamp: number;
+  steps?: AgentStep[];
 }
 
 export interface GitCanopyAPI {
@@ -386,7 +397,6 @@ export interface GitCanopyAPI {
   selectDirectory: () => Promise<string | null>;
   getRepository: (path: string) => Promise<Repository>;
   getStatus: (repoPath: string) => Promise<WorkingTreeStatus>;
-  clone: (url: string, targetPath: string) => Promise<void>;
   cloneToParent: (url: string, parentPath: string) => Promise<string>;
   stageFile: (repoPath: string, filePath: string) => Promise<void>;
   unstageFile: (repoPath: string, filePath: string) => Promise<void>;
@@ -407,7 +417,6 @@ export interface GitCanopyAPI {
   ) => Promise<Commit[]>;
   getRecentCommits: (repoPath: string) => Promise<Commit[]>;
   getBranches: (repoPath: string) => Promise<Branch[]>;
-  getCurrentHead: (repoPath: string) => Promise<string>;
   checkoutBranch: (repoPath: string, branchName: string) => Promise<void>;
   getStashList: (repoPath: string) => Promise<StashEntry[]>;
   getStashFiles: (repoPath: string, index: string) => Promise<string[]>;
@@ -471,9 +480,15 @@ export interface GitCanopyAPI {
   translateNaturalLanguageToGit: (query: string, context: string) => Promise<string>;
   analyzeGitError: (error: string, context: string) => Promise<string>;
   auditSecurity: (repoPath: string) => Promise<SecurityAuditResult>;
-  triggerDuoAgent: (prompt: string, context: string, history?: ChatMessage[]) => Promise<{ message: string; actions?: any[] }>;
-  checkDuoAgentStatus: () => Promise<boolean>;
+  triggerDuoAgent: (prompt: string, context: string, history?: ChatMessage[]) => Promise<AgentResponse>;
+  cancelAgent: () => Promise<void>;
+  onAgentStep: (callback: (step: AgentStep) => void) => () => void;
   createGitLabIssue: (title: string, description: string) => Promise<{ webUrl: string }>;
+
+  // Mycelia chat history (persisted per repository)
+  getChatHistory: (repoPath: string) => Promise<ChatMessage[]>;
+  saveChatHistory: (repoPath: string, messages: ChatMessage[]) => Promise<void>;
+  clearChatHistory: (repoPath: string) => Promise<void>;
 
   // GitHub Integration
   getWorkflowRuns: (
@@ -493,7 +508,6 @@ export interface GitCanopyAPI {
   setGlobalConfig: (key: string, value: string) => Promise<void>;
   getLocalConfig: (repoPath: string, key: string) => Promise<string>;
   setLocalConfig: (repoPath: string, key: string, value: string) => Promise<void>;
-  clearRecentRepositories: () => Promise<void>;
   executeRawGitCommand: (repoPath: string, command: string) => Promise<{ success: boolean; stdout: string; stderr: string }>;
 
   getInitialRepo: () => Promise<string | null>;
@@ -530,10 +544,8 @@ export interface GitCanopyAPI {
   reviewCode: (repoPath: string) => Promise<CodeReviewResult>;
 
   // MCP
-  connectMcpServer: (config: McpServerConfig) => Promise<void>;
   getAllMcpTools: () => Promise<McpTool[]>;
   getMcpServers: () => Promise<McpServerStatus[]>;
-  callMcpTool: (toolName: string, args: any) => Promise<any>;
 }
 
 export interface CodeReviewResult {
