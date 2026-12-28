@@ -94,52 +94,7 @@ The Bun test suite covers settings validation, model selection, AI request/retry
 
 GitCanopy leverages a modern, type-safe stack designed for security, performance, and AI-enhanced productivity.
 
-```mermaid
-graph TD
-    subgraph "Electron Application"
-        Renderer["🖼️ React Renderer<br/>(UI Layer)"]
-        Main["⚙️ Main Process<br/>(Node.js Environment)"]
-        Preload["🌉 Preload Script<br/>(Secure IPC Bridge)"]
-        
-        Renderer <--> Preload <--> Main
-    end
-
-    subgraph "Core Services (Main)"
-        GitService["📂 Git Service"]
-        AiService["🧠 AI Service"]
-        Mycelia["🍄 Mycelia Agent"]
-        McpService["🧩 MCP Service"]
-        
-        Main --> GitService
-        Main --> AiService
-        Main --> Mycelia
-        Mycelia --> McpService
-    end
-
-    subgraph "External Integrations"
-        GitCLI["Build-in Git Binary"]
-        GeminiAPI["✨ Google Gemini API"]
-        OpenAI_API["OpenAI API"]
-        Claude_API["Anthropic Claude API"]
-        GitHubAPI["GitHub API"]
-        GitLabAPI["GitLab API (via MCP)"]
-        McpServers["🔌 External MCP Servers"]
-        
-        GitService <--> GitCLI
-        AiService <--> GeminiAPI
-        AiService <--> OpenAI_API
-        AiService <--> Claude_API
-        Main <--> GitHubAPI
-        McpService <--> GitLabAPI
-        McpService <--> McpServers
-    end
-
-    style Renderer fill:#0891b2,stroke:#06b6d4,stroke-width:2px,color:#fff
-    style Main fill:#1f2937,stroke:#3b82f6,stroke-width:2px,color:#fff
-    style AiService fill:#7c3aed,stroke:#a78bfa,stroke-width:2px,color:#fff
-    style Mycelia fill:#10b981,stroke:#059669,stroke-width:2px,color:#fff
-    style McpService fill:#f59e0b,stroke:#d97706,stroke-width:2px,color:#fff
-```
+<img src="src/renderer/public/GC_arch.png" alt="Architecture_img" />
 
 ### 🍄 Mycelia & MCP (Model Context Protocol)
 
