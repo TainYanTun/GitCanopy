@@ -21,12 +21,21 @@ const getErrorMessage = (error: unknown): string => {
   return typeof error === "string" ? error : "Unknown error";
 };
 
+const formatClock = (timestamp: number): string =>
+  new Date(timestamp).toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+
 export const McpStatusPanel: React.FC<McpStatusPanelProps> = ({ visible, onClose }) => {
   const [servers, setServers] = useState<McpServerStatus[]>([]);
   const [tools, setTools] = useState<McpTool[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [lastRefreshedAt, setLastRefreshedAt] = useState<number | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const requestSeqRef = useRef(0);
   const appliedSeqRef = useRef(0);
@@ -71,16 +80,29 @@ export const McpStatusPanel: React.FC<McpStatusPanelProps> = ({ visible, onClose
     const seq = ++requestSeqRef.current;
     setRefreshing(true);
     setError(null);
+    setNotice(null);
 
     try {
       const result = await window.gitcanopyAPI.refreshMcp();
       // The main process already returns a fresh snapshot; skip it only if a
       // still-newer response has landed while this request was in flight.
       if (applySnapshot(seq, result.servers, result.tools)) {
-        setError(result.error ? `Refresh failed: ${result.error}` : null);
+        if (result.error) {
+          setError(`Refresh failed: ${result.error}`);
+        } else {
+          setLastRefreshedAt(Date.now());
+          const serverCount = result.servers.length;
+          const toolCount = result.tools.length;
+          setNotice(
+            serverCount === 0
+              ? "Refresh complete. No MCP servers are connected — add a GitLab token in Settings → GitLab, then save."
+              : `Refresh complete. ${serverCount} server${serverCount === 1 ? "" : "s"}, ${toolCount} tool${toolCount === 1 ? "" : "s"} available.`,
+          );
+        }
       }
     } catch (err) {
       setError(`Refresh failed: ${getErrorMessage(err)}`);
+      setNotice(null);
       // Keep the last known-good list visible and try to sync status counts.
       await loadData(true);
     } finally {
@@ -91,6 +113,10 @@ export const McpStatusPanel: React.FC<McpStatusPanelProps> = ({ visible, onClose
 
   useEffect(() => {
     if (!visible) return;
+
+    // Clear stale feedback from the previous open/close cycle.
+    setError(null);
+    setNotice(null);
 
     // Reopening the panel refreshes silently when we already have data, so the
     // layout does not flash back to skeletons. First open shows the skeleton.
@@ -139,12 +165,17 @@ export const McpStatusPanel: React.FC<McpStatusPanelProps> = ({ visible, onClose
             </div>
           </div>
           <div className="flex items-center gap-3">
+              {lastRefreshedAt !== null && !refreshing && (
+                <span className="text-[9px] font-mono uppercase tracking-widest text-zed-muted opacity-60">
+                  Synced {formatClock(lastRefreshedAt)}
+                </span>
+              )}
               <button
                   type="button"
                   onClick={handleRefresh}
                   disabled={refreshing}
                   aria-busy={refreshing}
-                  className="flex items-center gap-1.5 px-2.5 py-1 rounded border border-indigo-500/20 text-[10px] font-bold text-indigo-500 hover:text-indigo-400 hover:border-indigo-500/40 uppercase tracking-widest transition-colors disabled:opacity-50 disabled:cursor-wait"
+                  className="flex items-center justify-center gap-1.5 min-w-[92px] px-2.5 py-1 rounded border border-indigo-500/20 text-[10px] font-bold text-indigo-500 hover:text-indigo-400 hover:border-indigo-500/40 uppercase tracking-widest transition-colors disabled:opacity-50 disabled:cursor-wait"
               >
                   <ReloadOutlined spin={refreshing} className="text-[10px]" />
                   {refreshing ? "Refreshing" : "Refresh"}
@@ -167,6 +198,14 @@ export const McpStatusPanel: React.FC<McpStatusPanelProps> = ({ visible, onClose
             {error}
           </div>
         )}
+        {notice && !error && (
+          <div
+            role="status"
+            className="mx-6 mt-4 px-3 py-2 rounded border border-indigo-500/20 bg-indigo-500/5 text-[10px] text-zed-text dark:text-zed-dark-text leading-relaxed"
+          >
+            {notice}
+          </div>
+        )}
 
         <div className="flex-1 overflow-hidden flex flex-col bg-zed-surface dark:bg-zed-dark-surface">
           <div className="p-6 pb-0 space-y-6">
@@ -181,8 +220,11 @@ export const McpStatusPanel: React.FC<McpStatusPanelProps> = ({ visible, onClose
                   <div className="h-12 bg-zed-element/20 dark:bg-zed-dark-element/20 animate-pulse rounded-md"></div>
                 </div>
               ) : servers.length === 0 ? (
-                <div className="py-8 text-center border border-dashed border-zed-border dark:border-zed-dark-border rounded-lg">
-                    <span className="text-xs text-zed-muted italic">No MCP servers connected</span>
+                <div className="py-8 px-4 text-center border border-dashed border-zed-border dark:border-zed-dark-border rounded-lg space-y-1.5">
+                    <div className="text-xs text-zed-muted italic">No MCP servers connected</div>
+                    <div className="text-[10px] text-zed-muted opacity-70 leading-relaxed">
+                      Add a GitLab token in Settings → GitLab and save, then press Refresh.
+                    </div>
                 </div>
               ) : (
                 <div className="grid grid-cols-2 gap-3">
