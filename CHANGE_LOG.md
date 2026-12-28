@@ -6,6 +6,7 @@
 - **Automatic model migration for all providers:** saved retired OpenAI models (`gpt-4o`, `gpt-4o-mini`, `o1-preview`, older GPT-4/5 and o-series IDs) and retired/deprecated Claude models (`claude-3-*`, `claude-3-5-*`, `claude-sonnet-4-5-*`, etc.) are migrated to the current provider defaults on load.
 - **Claude API version and thinking replay:** Claude requests use `anthropic-version: 2026-10-21`, replay the whole assistant turn (including `thinking`/`redacted_thinking` blocks and `tool_use` IDs) with tool results so adaptive-thinking models do not reject the next turn, disable parallel tool use in the agent loop, and allow enough `max_tokens` for thinking plus output.
 - **Actionable model errors everywhere:** OpenAI and Claude 404/model errors now also include a hint to pick a current model in Settings → AI Assistant.
+- **Consistent model dropdowns:** model pickers now use a styled dropdown with a visible chevron and keyboard support instead of browser datalist controls, while still accepting any custom model ID.
 
 ### Fixes
 - **MCP Refresh now performs a real refresh:** The Refresh button re-runs `tools/list` on a live MCP connection or reconnects GitLab using saved credentials when the server is not running, instead of only re-reading cached state. Refresh failures are shown inline in the panel.

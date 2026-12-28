@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { AppSettings } from "@shared/types";
 import {
   CLAUDE_MODEL_OPTIONS,
@@ -16,7 +16,8 @@ import {
   GitlabOutlined,
   SettingOutlined,
   EyeOutlined,
-  EyeInvisibleOutlined
+  EyeInvisibleOutlined,
+  DownOutlined,
 } from "@ant-design/icons";
 import { useTheme } from "./ThemeContext";
 
@@ -25,6 +26,175 @@ interface SettingsModalProps {
   onClose: () => void;
   repoPath?: string;
 }
+
+interface ModelPickerProps {
+  id: string;
+  value: string;
+  defaultValue: string;
+  options: Array<{ id: string; label: string }>;
+  onChange: (value: string) => void;
+}
+
+/**
+ * Editable dropdown for AI model IDs: looks and behaves like the app's other
+ * selects, while still allowing any custom model ID to be typed.
+ */
+const ModelPicker: React.FC<ModelPickerProps> = ({
+  id,
+  value,
+  defaultValue,
+  options,
+  onChange,
+}) => {
+  const [open, setOpen] = useState(false);
+  const [filter, setFilter] = useState("");
+  const containerRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const listId = `${id}-listbox`;
+
+  useEffect(() => {
+    if (!open) return;
+
+    const handleMouseDown = (event: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
+        setOpen(false);
+        setFilter("");
+      }
+    };
+
+    document.addEventListener("mousedown", handleMouseDown);
+    return () => document.removeEventListener("mousedown", handleMouseDown);
+  }, [open]);
+
+  const close = () => {
+    setOpen(false);
+    setFilter("");
+  };
+
+  const query = filter.trim().toLowerCase();
+  const visibleOptions = query
+    ? options.filter(
+        (option) =>
+          option.id.toLowerCase().includes(query) ||
+          option.label.toLowerCase().includes(query),
+      )
+    : options;
+
+  return (
+    <div
+      ref={containerRef}
+      className="relative"
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          close();
+        }
+      }}
+    >
+      <div className="relative">
+        <input
+          ref={inputRef}
+          id={id}
+          type="text"
+          role="combobox"
+          aria-expanded={open}
+          aria-controls={listId}
+          aria-autocomplete="list"
+          value={value}
+          placeholder={defaultValue}
+          spellCheck={false}
+          autoComplete="off"
+          onFocus={() => {
+            setOpen(true);
+            setFilter("");
+          }}
+          onClick={() => setOpen(true)}
+          onChange={(event) => {
+            onChange(event.target.value);
+            setFilter(event.target.value);
+            setOpen(true);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Escape" || event.key === "Enter") {
+              event.preventDefault();
+              close();
+            } else if (event.key === "ArrowDown") {
+              event.preventDefault();
+              setOpen(true);
+            }
+          }}
+          className="w-full bg-zed-bg dark:bg-zed-dark-bg border border-zed-border dark:border-zed-dark-border rounded px-3 py-2 pr-9 text-sm focus:outline-none focus:ring-1 focus:ring-zed-accent dark:text-zed-dark-text"
+        />
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-label="Show model options"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => {
+            const next = !open;
+            setOpen(next);
+            setFilter("");
+            if (next) inputRef.current?.focus();
+          }}
+          className="absolute right-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded text-zed-muted hover:bg-zed-element hover:text-zed-text dark:text-zed-dark-muted dark:hover:bg-zed-dark-element dark:hover:text-zed-dark-text"
+        >
+          <DownOutlined className={`text-[10px] transition-transform ${open ? "rotate-180" : ""}`} />
+        </button>
+      </div>
+
+      {open && (
+        <div
+          id={listId}
+          role="listbox"
+          className="absolute z-50 mt-1 max-h-56 w-full overflow-y-auto rounded border border-zed-border bg-zed-bg py-1 shadow-lg dark:border-zed-dark-border dark:bg-zed-dark-surface"
+        >
+          {visibleOptions.length > 0 ? (
+            visibleOptions.map((option) => {
+              const selected = value === option.id;
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  role="option"
+                  aria-selected={selected}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => {
+                    onChange(option.id);
+                    close();
+                  }}
+                  className={`flex w-full items-center justify-between gap-3 px-3 py-1.5 text-left hover:bg-zed-element dark:hover:bg-zed-dark-element ${
+                    selected ? "bg-zed-element dark:bg-zed-dark-element" : ""
+                  }`}
+                >
+                  <span className="min-w-0">
+                    <span
+                      className={`block truncate text-xs ${
+                        selected
+                          ? "font-medium text-zed-accent dark:text-zed-dark-accent"
+                          : ""
+                      }`}
+                    >
+                      {option.label}
+                    </span>
+                    <span className="block truncate font-mono text-[10px] text-zed-muted dark:text-zed-dark-muted">
+                      {option.id}
+                    </span>
+                  </span>
+                  {selected && (
+                    <span className="text-[10px] text-zed-accent dark:text-zed-dark-accent">✓</span>
+                  )}
+                </button>
+              );
+            })
+          ) : (
+            <div className="px-3 py-2 text-[10px] text-zed-muted dark:text-zed-dark-muted">
+              Press Enter to use &quot;{value.trim() || defaultValue}&quot; as a custom model ID.
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({ visible, onClose, repoPath }) => {
   const { setTheme: setAppTheme } = useTheme();
@@ -234,19 +404,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ visible, onClose, 
                       <div className="space-y-4 animate-in fade-in slide-in-from-top-1">
                         <div className="space-y-1">
                           <label className="text-xs font-bold opacity-70">Gemini Model</label>
-                          <input
-                            list="gemini-model-options"
+                          <ModelPicker
+                            id="gemini-model"
                             value={settings.geminiModel ?? DEFAULT_GEMINI_MODEL}
-                            onChange={(e) => setSettings({ ...settings, geminiModel: e.target.value })}
-                            placeholder={DEFAULT_GEMINI_MODEL}
-                            spellCheck={false}
-                            className="w-full bg-zed-bg dark:bg-zed-dark-bg border border-zed-border dark:border-zed-dark-border rounded px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-zed-accent dark:text-zed-dark-text"
+                            defaultValue={DEFAULT_GEMINI_MODEL}
+                            options={GEMINI_MODEL_OPTIONS}
+                            onChange={(value) => setSettings({ ...settings, geminiModel: value })}
                           />
-                          <datalist id="gemini-model-options">
-                            {GEMINI_MODEL_OPTIONS.map((option) => (
-                              <option key={option.id} value={option.id} label={option.label} />
-                            ))}
-                          </datalist>
                           <p className="text-[10px] text-zed-muted">
                             Pick a current model or enter any Gemini model ID. Retired models (such as Gemini 2.5) are no longer available to new API keys.
                           </p>
@@ -275,19 +439,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ visible, onClose, 
                       <div className="space-y-4 animate-in fade-in slide-in-from-top-1">
                         <div className="space-y-1">
                           <label className="text-xs font-bold opacity-70">OpenAI Model</label>
-                          <input
-                            list="openai-model-options"
+                          <ModelPicker
+                            id="openai-model"
                             value={settings.openaiModel ?? DEFAULT_OPENAI_MODEL}
-                            onChange={(e) => setSettings({ ...settings, openaiModel: e.target.value })}
-                            placeholder={DEFAULT_OPENAI_MODEL}
-                            spellCheck={false}
-                            className="w-full bg-zed-bg dark:bg-zed-dark-bg border border-zed-border dark:border-zed-dark-border rounded px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-zed-accent dark:text-zed-dark-text"
+                            defaultValue={DEFAULT_OPENAI_MODEL}
+                            options={OPENAI_MODEL_OPTIONS}
+                            onChange={(value) => setSettings({ ...settings, openaiModel: value })}
                           />
-                          <datalist id="openai-model-options">
-                            {OPENAI_MODEL_OPTIONS.map((option) => (
-                              <option key={option.id} value={option.id} label={option.label} />
-                            ))}
-                          </datalist>
                           <p className="text-[10px] text-zed-muted">
                             Pick a current model or enter any OpenAI model ID. Retired models (such as GPT-4o) are no longer supported defaults.
                           </p>
@@ -315,19 +473,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ visible, onClose, 
                       <div className="space-y-4 animate-in fade-in slide-in-from-top-1">
                         <div className="space-y-1">
                           <label className="text-xs font-bold opacity-70">Claude Model</label>
-                          <input
-                            list="claude-model-options"
+                          <ModelPicker
+                            id="claude-model"
                             value={settings.claudeModel ?? DEFAULT_CLAUDE_MODEL}
-                            onChange={(e) => setSettings({ ...settings, claudeModel: e.target.value })}
-                            placeholder={DEFAULT_CLAUDE_MODEL}
-                            spellCheck={false}
-                            className="w-full bg-zed-bg dark:bg-zed-dark-bg border border-zed-border dark:border-zed-dark-border rounded px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-zed-accent dark:text-zed-dark-text"
+                            defaultValue={DEFAULT_CLAUDE_MODEL}
+                            options={CLAUDE_MODEL_OPTIONS}
+                            onChange={(value) => setSettings({ ...settings, claudeModel: value })}
                           />
-                          <datalist id="claude-model-options">
-                            {CLAUDE_MODEL_OPTIONS.map((option) => (
-                              <option key={option.id} value={option.id} label={option.label} />
-                            ))}
-                          </datalist>
                           <p className="text-[10px] text-zed-muted">
                             Pick a current model or enter any Claude model ID. Retired models (such as Claude 3.5) no longer accept requests.
                           </p>
