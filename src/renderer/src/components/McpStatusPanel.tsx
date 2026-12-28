@@ -31,7 +31,8 @@ const formatClock = (timestamp: number): string =>
 export const McpStatusPanel: React.FC<McpStatusPanelProps> = ({ visible, onClose }) => {
   const [servers, setServers] = useState<McpServerStatus[]>([]);
   const [tools, setTools] = useState<McpTool[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
+  const [showSkeleton, setShowSkeleton] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -39,6 +40,20 @@ export const McpStatusPanel: React.FC<McpStatusPanelProps> = ({ visible, onClose
   const [searchQuery, setSearchQuery] = useState("");
   const requestSeqRef = useRef(0);
   const appliedSeqRef = useRef(0);
+  const refreshPendingRef = useRef(false);
+  const skeletonTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Fast local IPC calls finish in a few milliseconds; only reveal loading UI
+  // when an operation actually takes long enough for the user to notice.
+  const LOADING_UI_DELAY_MS = 220;
+
+  const clearTimer = (ref: React.MutableRefObject<ReturnType<typeof setTimeout> | null>) => {
+    if (ref.current) {
+      clearTimeout(ref.current);
+      ref.current = null;
+    }
+  };
 
   // Only accepts a response that is at least as new as the last applied one so
   // a slow initial fetch cannot overwrite a newer refresh result.
@@ -56,7 +71,14 @@ export const McpStatusPanel: React.FC<McpStatusPanelProps> = ({ visible, onClose
 
   const loadData = async (silent: boolean) => {
     const seq = ++requestSeqRef.current;
-    if (!silent) setLoading(true);
+    if (!silent) {
+      setLoading(true);
+      clearTimer(skeletonTimerRef);
+      skeletonTimerRef.current = setTimeout(() => {
+        skeletonTimerRef.current = null;
+        setShowSkeleton(true);
+      }, LOADING_UI_DELAY_MS);
+    }
 
     try {
       const [serverList, toolList] = await Promise.all([
@@ -70,17 +92,26 @@ export const McpStatusPanel: React.FC<McpStatusPanelProps> = ({ visible, onClose
         setError(`Could not load MCP status: ${getErrorMessage(err)}`);
       }
     } finally {
-      if (!silent) setLoading(false);
+      if (!silent) {
+        clearTimer(skeletonTimerRef);
+        setLoading(false);
+        setShowSkeleton(false);
+      }
     }
   };
 
   const handleRefresh = async () => {
-    if (refreshing) return;
+    if (refreshPendingRef.current) return;
+    refreshPendingRef.current = true;
 
     const seq = ++requestSeqRef.current;
-    setRefreshing(true);
     setError(null);
     setNotice(null);
+    clearTimer(refreshTimerRef);
+    refreshTimerRef.current = setTimeout(() => {
+      refreshTimerRef.current = null;
+      setRefreshing(true);
+    }, LOADING_UI_DELAY_MS);
 
     try {
       const result = await window.gitcanopyAPI.refreshMcp();
@@ -106,8 +137,9 @@ export const McpStatusPanel: React.FC<McpStatusPanelProps> = ({ visible, onClose
       // Keep the last known-good list visible and try to sync status counts.
       await loadData(true);
     } finally {
-      setLoading(false);
+      clearTimer(refreshTimerRef);
       setRefreshing(false);
+      refreshPendingRef.current = false;
     }
   };
 
@@ -128,7 +160,11 @@ export const McpStatusPanel: React.FC<McpStatusPanelProps> = ({ visible, onClose
       void loadData(true);
     });
 
-    return () => unsubscribe();
+    return () => {
+      unsubscribe();
+      clearTimer(skeletonTimerRef);
+      clearTimer(refreshTimerRef);
+    };
     // Only re-run when the panel opens/closes; fetches intentionally read the
     // snapshot captured at that moment.
   }, [visible]);
@@ -215,7 +251,9 @@ export const McpStatusPanel: React.FC<McpStatusPanelProps> = ({ visible, onClose
                 <span className="text-[11px] font-bold uppercase tracking-[0.2em]">Active Servers</span>
               </div>
               
-              {loading ? (
+              {loading && !showSkeleton ? (
+                <div className="h-12" aria-hidden="true" />
+              ) : showSkeleton ? (
                 <div className="py-2 space-y-2">
                   <div className="h-12 bg-zed-element/20 dark:bg-zed-dark-element/20 animate-pulse rounded-md"></div>
                 </div>
@@ -277,7 +315,9 @@ export const McpStatusPanel: React.FC<McpStatusPanelProps> = ({ visible, onClose
           </div>
 
           <div className="flex-1 px-6 mt-4 mb-2 overflow-y-auto custom-scrollbar" aria-busy={refreshing}>
-            {loading ? (
+            {loading && !showSkeleton ? (
+               <div className="h-10" aria-hidden="true" />
+            ) : showSkeleton ? (
                <div className="space-y-2">
                  {[1,2,3,4].map(i => (
                    <div key={i} className="h-10 bg-zed-element/10 dark:bg-zed-dark-element/10 animate-pulse rounded"></div>
