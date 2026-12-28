@@ -260,6 +260,31 @@ describe("AiService.runAgentCycle", () => {
     expect(capturedBody.messages.some((m: any) => Array.isArray(m.content) && m.content[0].type === "tool_result")).toBe(true);
   });
 
+  test("agent cycle surfaces blocked/empty and malformed responses", async () => {
+    const blocked = new AiService(async () =>
+      jsonResponse({ candidates: [{ finishReason: "SAFETY", content: { parts: [] } }] }),
+    );
+    await expect(blocked.runAgentCycle("hi", declarations, "key", "gemini")).rejects.toThrow(
+      /Gemini returned no text \(reason: SAFETY\)/,
+    );
+
+    const empty = new AiService(async () => jsonResponse({ choices: [] }));
+    await expect(empty.runAgentCycle("hi", declarations, "key", "openai")).rejects.toThrow(
+      /OpenAI returned an empty response/,
+    );
+
+    const malformed = new AiService(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => {
+        throw new SyntaxError("Unexpected token");
+      },
+    }));
+    await expect(malformed.runAgentCycle("hi", declarations, "key", "claude")).rejects.toThrow(
+      /Claude returned an invalid JSON response/,
+    );
+  });
+
   test("retries 503 responses", async () => {
     let calls = 0;
     const fetchMock: FetchLike = async () => {

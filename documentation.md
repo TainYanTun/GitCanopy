@@ -38,7 +38,7 @@ Mycelia is built on the **Model Context Protocol**, an open standard that allows
 - **Guardrails:** MCP calls time out after 45 seconds by default (`GITCANOPY_MCP_TIMEOUT_MS` overrides this), AI requests time out after 120 seconds with retries/backoff on `429`/`503`, and the Stop control cancels an in-flight turn between steps or during a request.
 
 ### 2. GitLab Agent Integration
-Version 1.3.0 introduced native support for **GitLab**; v1.4.0 added the bounded multi-step agent loop, persisted chat history, and resilience guardrails. v1.4.1 improved AI error reporting and response parsing; v1.4.2 updates the Gemini model catalog and Gemini 3 tool-call handling. By linking your account, Mycelia becomes your personal GitLab operator:
+Version 1.3.0 introduced native support for **GitLab**; v1.4.0 added the bounded multi-step agent loop, persisted chat history, and resilience guardrails. v1.4.1 improved AI error reporting and response parsing; v1.4.2 updates the Gemini model catalog and Gemini 3 tool-call handling, and hardens renderer, IPC, Git, and credential boundaries. By linking your account, Mycelia becomes your personal GitLab operator:
 - **Issue Management:** Query, create, and comment on issues without leaving the app.
 - **Merge Requests:** Inspect MR status, review changes, and manage approvals.
 - **CI/CD Control:** Trigger pipelines and monitor build status via natural language.
@@ -62,7 +62,7 @@ Access the Mycelia pane to engage in a context-aware dialogue.
 - **Actionable AI errors:** One-shot AI features (AI Insight, code review, security audit, commit messages, conflict resolution, Git command translation, error analysis) check HTTP status and throw the provider's error message instead of showing placeholder text. Gemini responses join all non-thought text parts, so reasoning models are handled correctly.
 - **Missing context:** If a tool requires a GitLab project identifier and none is configured, Mycelia asks for it instead of calling the tool with incomplete arguments.
 - **Persistence safety:** Settings and chat history are validated before saving; chat history is written atomically (temp file + rename) and corrupt files fall back to an empty history rather than crashing.
-- **Local security:** API tokens are encrypted with Electron `safeStorage` where available. Raw Git commands are restricted to a subcommand whitelist with dangerous global flags (`-c`, `--config`, `--exec-path`, `--work-tree`, `--git-dir`) blocked. Repository paths must be explicitly allowed, and staging known sensitive files is blocked.
+- **Local security:** API tokens are encrypted with Electron `safeStorage` where available. Raw Git commands are restricted to a subcommand whitelist with dangerous global and per-command flags blocked (config/path overrides, `--upload-pack`, `--receive-pack`, `--exec`, rebase `-x`, `--output`, `--no-index`, `--pathspec-from-file`, `--ext-diff`, and commit/tag `-F`/`--file`). Typed Git IPC methods reject option-like refs, file access uses symlink-resolving containment, repository paths are allow-listed only after validation, clone destinations come from the native picker, external/navigation URLs are validated, and staging known sensitive files is blocked.
 
 ## 🧪 Testing
 
@@ -76,7 +76,7 @@ bun run lint:js
 bun run build
 ```
 
-Coverage includes: settings validation (window state, credentials, model/provider), AI model selection and request retries/timeouts/cancellation, Gemini/OpenAI/Claude agent cycles, MCP tool registry collisions and tool-call timeouts, the bounded agent loop and step trace, direct `@tool` parsing, raw Git command whitelisting, commit/branch classification, and per-repository chat-history persistence.
+Coverage includes: settings validation (window state, credentials, model/provider), AI model selection and request retries/timeouts/cancellation, Gemini/OpenAI/Claude agent cycles and empty/malformed responses, MCP tool registry collisions, tool-call timeouts and package pinning, the bounded agent loop and step trace, direct `@tool` parsing, raw Git command flag blocking, Git ref validation, clone-name sanitization, symlink-safe path containment, commit/branch classification, and per-repository chat-history persistence (70 tests).
 
 ## 🏗 Architecture Overview
 
@@ -213,10 +213,11 @@ When a merge conflict occurs:
 ## 🛡 Security & Performance
 
 ### Security Boundaries
-- **Anti-Injection:** All Git commands are executed using safe argument arrays and the `--` separator to prevent flag injection.
-- **Encrypted Storage:** GitHub and AI API Keys are encrypted using OS-level safe storage (Keychain/DPAPI).
-- **Hardened URL Parsing:** Strict hostname verification for GitHub remotes to prevent SSRF and malicious redirection.
-- **Electron Hardening:** Strict `contextIsolation` and `webSecurity` settings. External navigation is disabled by default.
+- **Anti-Injection:** Git commands use argument arrays without shell interpolation; paths use `--`, refs/branch/tag/stash values are rejected if they start with `-`, and the raw-command palette blocks execution and out-of-repo file flags after the subcommand as well as globally.
+- **Path Containment:** File reads/writes resolve symlinks for existing ancestors inside the repository root and reject escapes; repository paths are allow-listed only after validation, and clone destinations must come from the native directory picker.
+- **Encrypted Storage:** GitHub, GitLab, and AI API keys are encrypted using OS-level safe storage (Keychain/DPAPI) where available. The Git askpass socket lives in a private `0700` runtime directory and is removed on quit.
+- **Safe Rendering & URLs:** ReactMarkdown runs without raw HTML; diff headers render as plain text; external links and window-open requests allow only `http`/`https`; production navigation is pinned to the app `index.html` under a strict CSP with no remote images or renderer connections.
+- **Electron Hardening:** `nodeIntegration: false`, `contextIsolation: true`, `sandbox: true`, `webSecurity: true`, webviews blocked, permissions denied, and a strict production CSP.
 
 ### Performance Architecture
 - **Web Worker Layout:** Graph layout calculations are performed off-thread to ensure zero-stutter navigation.

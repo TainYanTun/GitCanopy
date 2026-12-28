@@ -21,6 +21,11 @@ import { GitLabAgentService } from "./services/gitlab-duo-service";
 import { McpService } from "./services/mcp-service";
 import { ChatHistoryService } from "./services/chat-history-service";
 import { logInfo, logError, logWarn } from "./services/logger-service";
+import {
+  isAppNavigationAllowed,
+  isSafeExternalUrl,
+  resolveContainedPath,
+} from "./services/security-guards";
 import { AppSettings, CommitFilterOptions } from "../shared/types";
 
 class GitCanopyApp {
@@ -75,9 +80,8 @@ class GitCanopyApp {
         }
 
         const settings = await this.settingsService.getSettings();
-        if (settings.recentRepositories) {
-          settings.recentRepositories.forEach(repo => this.gitService.addAllowedRepository(repo));
-        }
+        // Recent repositories are only re-authorized by openRepository() after
+        // the renderer explicitly opens them and the path validates as a repo.
 
         if (settings.gitlabToken) {
           logInfo("App", "Connecting to GitLab MCP server...");
@@ -121,6 +125,7 @@ class GitCanopyApp {
 
     app.on("will-quit", () => {
       this.mcpService.shutdown();
+      this.authService.stop();
     });
 
     // Security: Prevent new window creation
@@ -136,25 +141,21 @@ class GitCanopyApp {
         event.preventDefault();
       });
 
-      // 1. Block navigation to external sites (only allow 'self')
+      // 1. Block navigation away from the app's own renderer document
       contents.on("will-navigate", (event, navigationUrl) => {
-        const parsedUrl = new URL(navigationUrl);
-        
-        if (isDev) {
-          if (parsedUrl.origin !== "http://localhost:3000") {
-            event.preventDefault();
-          }
-        } else {
-          // In production, ensure the navigation is strictly to the local file schema
-          if (parsedUrl.protocol !== "file:") {
-            event.preventDefault();
-          }
+        const rendererIndexPath = path.join(__dirname, "../../renderer/index.html");
+        if (!isAppNavigationAllowed(navigationUrl, rendererIndexPath, isDev)) {
+          event.preventDefault();
         }
       });
 
-      // 2. Prevent the app from opening new windows
+      // 2. Prevent the app from opening new windows; only web links open externally
       contents.setWindowOpenHandler(({ url }) => {
-        shell.openExternal(url);
+        if (isSafeExternalUrl(url)) {
+          shell.openExternal(url);
+        } else {
+          logWarn("Security", `Blocked window open for URL: ${url}`);
+        }
         return { action: "deny" };
       });
 
@@ -172,9 +173,9 @@ class GitCanopyApp {
 
       // 5. Set strict CSP
       contents.session.webRequest.onHeadersReceived((details, callback) => {
-        const csp = isDev 
-          ? "default-src 'self' 'unsafe-inline' 'unsafe-eval' http://localhost:3000 ws://localhost:3000; img-src 'self' data: https:; connect-src 'self' http://localhost:3000 ws://localhost:3000 https://generativelanguage.googleapis.com https://api.openai.com https://api.anthropic.com https://gitlab.com;"
-          : "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https://generativelanguage.googleapis.com https://api.openai.com https://api.anthropic.com https://gitlab.com; frame-src 'none'; object-src 'none';";
+        const csp = isDev
+          ? "default-src 'self' 'unsafe-inline' 'unsafe-eval' http://localhost:3000 ws://localhost:3000; img-src 'self' data:; connect-src 'self' http://localhost:3000 ws://localhost:3000;"
+          : "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none';";
         
         callback({
           responseHeaders: {
@@ -418,8 +419,7 @@ class GitCanopyApp {
     ipcMain.handle("select-repository", () => this.handleSelectRepository());
     ipcMain.handle("select-directory", () => this.handleSelectDirectory());
     ipcMain.handle("get-repository", async (_, path: string) => {
-      this.gitService.addAllowedRepository(path);
-      const repository = await this.gitService.getRepository(path);
+      const repository = await this.gitService.openRepository(path);
       await this.settingsService.addRecentRepository(path);
       return repository;
     });
@@ -710,15 +710,18 @@ class GitCanopyApp {
     });
 
     // Mycelia persisted per-repository chat history
-    ipcMain.handle("agent:get-chat-history", (_, repoPath: string) =>
-      this.chatHistoryService.getHistory(repoPath),
-    );
-    ipcMain.handle("agent:save-chat-history", (_, repoPath: string, messages: any[]) =>
-      this.chatHistoryService.saveHistory(repoPath, messages),
-    );
-    ipcMain.handle("agent:clear-chat-history", (_, repoPath: string) =>
-      this.chatHistoryService.clearHistory(repoPath),
-    );
+    ipcMain.handle("agent:get-chat-history", (_, repoPath: string) => {
+      this.gitService.validateRepoPath(repoPath);
+      return this.chatHistoryService.getHistory(repoPath);
+    });
+    ipcMain.handle("agent:save-chat-history", (_, repoPath: string, messages: any[]) => {
+      this.gitService.validateRepoPath(repoPath);
+      return this.chatHistoryService.saveHistory(repoPath, messages);
+    });
+    ipcMain.handle("agent:clear-chat-history", (_, repoPath: string) => {
+      this.gitService.validateRepoPath(repoPath);
+      return this.chatHistoryService.clearHistory(repoPath);
+    });
 
     ipcMain.handle("git:create-gitlab-issue", async (_, title: string, description: string) => {
       const settings = await this.settingsService.getSettings();
@@ -778,19 +781,18 @@ class GitCanopyApp {
     ipcMain.handle("get-file-data-url",
       async (_, repoPath: string, filePath: string) => {
         try {
-          // Security: Validate authorized repo and prevent path traversal
+          // Security: Validate authorized repo and prevent path traversal / symlink escape
           this.gitService.validateRepoPath(repoPath);
-          const absolutePath = path.resolve(repoPath, filePath);
-          const resolvedRepoPath = path.resolve(repoPath);
+          const safePath = resolveContainedPath(repoPath, filePath);
 
-          if (!absolutePath.startsWith(resolvedRepoPath)) {
-            logWarn("Security", `Blocked path traversal attempt: ${filePath} in ${repoPath}`);
+          if (!safePath) {
+            logWarn("Security", `Blocked path traversal or symlink escape attempt: ${filePath} in ${repoPath}`);
             return null;
           }
 
-          if (!fs.existsSync(absolutePath)) return null;
+          if (!fs.existsSync(safePath)) return null;
 
-          const buffer = await fs.promises.readFile(absolutePath);
+          const buffer = await fs.promises.readFile(safePath);
           const ext = path.extname(filePath).toLowerCase();
           let mimeType = "application/octet-stream";
 
@@ -905,17 +907,11 @@ class GitCanopyApp {
       clipboard.writeText(text);
     });
     ipcMain.handle("open-external", (_, url: string) => {
-      try {
-        const parsed = new URL(url);
-        if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-          return shell.openExternal(url);
-        }
-        logWarn("Security", `Blocked attempt to open invalid protocol: ${parsed.protocol}`);
-        return Promise.reject(new Error("Invalid protocol"));
-      } catch (e) {
-        logWarn("Security", `Blocked attempt to open invalid URL: ${url}`);
-        return Promise.reject(new Error("Invalid URL"));
+      if (isSafeExternalUrl(url)) {
+        return shell.openExternal(url);
       }
+      logWarn("Security", `Blocked attempt to open invalid URL: ${url}`);
+      return Promise.reject(new Error("Invalid URL"));
     });
 
     // Auth
@@ -970,8 +966,7 @@ class GitCanopyApp {
 
     const repoPath = result.filePaths[0];
     try {
-      this.gitService.addAllowedRepository(repoPath);
-      const repository = await this.gitService.getRepository(repoPath);
+      const repository = await this.gitService.openRepository(repoPath);
       await this.settingsService.addRecentRepository(repoPath);
       return repository;
     } catch (error) {
@@ -998,7 +993,9 @@ class GitCanopyApp {
       return null;
     }
 
-    return result.filePaths[0];
+    const selectedPath = result.filePaths[0];
+    this.gitService.addAllowedCloneParent(selectedPath);
+    return selectedPath;
   }
 }
 

@@ -3,12 +3,16 @@ import { app } from "electron";
 import * as crypto from "crypto";
 import * as fs from "fs";
 import * as path from "path";
-import * as os from "os";
 import { LRUCache } from "lru-cache";
 import { AuthService } from "./auth-service";
 import { logError } from "./logger-service";
 import { classifyCommitMessage, classifyBranchName } from "./git-classifiers";
-import { validateRawGitCommand } from "./git-command-guard";
+import { validateRawGitCommand, isAllowedGitConfigKey } from "./git-command-guard";
+import {
+  assertSafeGitRef,
+  extractRepoNameFromUrl,
+  resolveContainedPath,
+} from "./security-guards";
 import {
   Repository,
   Commit,
@@ -87,6 +91,7 @@ export class GitService {
   private askPassScriptPath: string | null = null;
   private commandLock = new ReadWriteLock();
   private allowedRepositories: Set<string> = new Set();
+  private allowedCloneParents: Set<string> = new Set();
 
   constructor(authService?: AuthService) {
     if (authService) {
@@ -111,6 +116,22 @@ export class GitService {
     this.allowedRepositories.add(path.resolve(repoPath));
   }
 
+  /**
+   * Clone destinations must come from the native directory picker. The
+   * renderer only receives an opaque result from that dialog, so an injected
+   * renderer cannot choose an arbitrary filesystem location.
+   */
+  public addAllowedCloneParent(parentPath: string): void {
+    this.allowedCloneParents.add(path.resolve(parentPath));
+  }
+
+  public validateCloneParent(parentPath: string): void {
+    const resolved = path.resolve(parentPath);
+    if (!this.allowedCloneParents.has(resolved)) {
+      throw new Error(`Security Error: Clone destination was not selected by the user: ${parentPath}`);
+    }
+  }
+
   public validateRepoPath(repoPath: string): void {
     const resolvedPath = path.resolve(repoPath);
     if (!this.allowedRepositories.has(resolvedPath)) {
@@ -124,7 +145,13 @@ export class GitService {
     }
 
     const scriptName = process.platform === 'win32' ? 'askpass.bat' : 'askpass.sh';
-    const wrapperPath = path.join(os.tmpdir(), `gitcanopy-${scriptName}`);
+    // Keep the wrapper in the user-private app data directory rather than a
+    // predictable path in the shared temp directory.
+    const wrapperDir = app.getPath('userData');
+    if (!fs.existsSync(wrapperDir)) {
+      fs.mkdirSync(wrapperDir, { recursive: true, mode: 0o700 });
+    }
+    const wrapperPath = path.join(wrapperDir, `gitcanopy-${scriptName}`);
     
     // Resolve jsPath based on environment
     let jsPath: string;
@@ -144,7 +171,14 @@ export class GitService {
       content = `#!/bin/sh\nexport ELECTRON_RUN_AS_NODE=1\n"${process.execPath}" "${jsPath}" "$@"`;
     }
 
-    fs.writeFileSync(wrapperPath, content, { mode: 0o755 });
+    fs.writeFileSync(wrapperPath, content, { mode: 0o700 });
+    if (process.platform !== 'win32') {
+      try {
+        fs.chmodSync(wrapperPath, 0o700);
+      } catch (e) {
+        logError("GitService", `Failed to secure askpass wrapper permissions: ${e}`);
+      }
+    }
     this.askPassScriptPath = wrapperPath;
     return wrapperPath;
   }
@@ -190,7 +224,10 @@ export class GitService {
   }
 
   private async run(args: string[], cwd: string, timeoutMs: number = 60000): Promise<string> {
-    if (cwd !== process.cwd()) {
+    // Global git config reads/writes run outside a repository; every other
+    // command must target a repository the user has explicitly opened.
+    const isGlobalConfig = args[0] === "config" && args[1] === "--global";
+    if (!isGlobalConfig) {
       this.validateRepoPath(cwd);
     }
 
@@ -598,27 +635,31 @@ export class GitService {
   }
 
   async cloneToParent(url: string, parentPath: string, progressCallback?: (progress: string) => void): Promise<string> {
-    // 1. Extract repo name
-    const cleanUrl = url.replace(/\/$/, '').replace(/\.git$/, '');
-    const repoName = cleanUrl.split('/').pop() || 'repository';
-    
-    // 2. Resolve full path
-    const targetPath = path.join(parentPath, repoName);
-    
+    // 1. The destination parent must come from the native directory picker
+    this.validateCloneParent(parentPath);
+
+    // 2. Derive a single traversal-safe directory name from the URL
+    const repoName = extractRepoNameFromUrl(url);
+    const resolvedParent = path.resolve(parentPath);
+    const safeTargetPath = resolveContainedPath(resolvedParent, repoName);
+    if (!safeTargetPath) {
+      throw new Error("Security Error: Clone destination escapes the selected folder.");
+    }
+
     // 3. Check if exists
-    if (fs.existsSync(targetPath)) {
+    if (fs.existsSync(safeTargetPath)) {
         throw new Error(`Destination '${repoName}' already exists in selected folder.`);
     }
-    
+
     // 4. Clone with progress
-    await this.clone(url, targetPath, progressCallback);
-    
+    await this.clone(url, safeTargetPath, progressCallback);
+
     // 5. Verify existence
-    if (!fs.existsSync(targetPath)) {
-        throw new Error(`Clone operation completed but directory was not created: ${targetPath}`);
+    if (!fs.existsSync(safeTargetPath)) {
+        throw new Error(`Clone operation completed but directory was not created: ${safeTargetPath}`);
     }
-    
-    return targetPath;
+
+    return safeTargetPath;
   }
 
   async unstageFile(repoPath: string, filePath: string): Promise<void> {
@@ -699,7 +740,26 @@ export class GitService {
   }
 
   async resetHard(repoPath: string, target: string): Promise<void> {
+    assertSafeGitRef(target, "reset target");
     await this.run(["reset", "--hard", target], repoPath);
+  }
+
+  /**
+   * Authorizes a repository path only after confirming it is a real Git
+   * work tree. Failed/invalid paths are never left in the allowlist.
+   */
+  async openRepository(repoPath: string): Promise<Repository> {
+    const resolved = path.resolve(repoPath);
+    this.allowedRepositories.add(resolved);
+    // Bypass any stale cache entry so validation always runs on open.
+    this.clearCache(resolved);
+    try {
+      return await this.getRepository(resolved);
+    } catch (error) {
+      this.allowedRepositories.delete(resolved);
+      this.clearCache(resolved);
+      throw error;
+    }
   }
 
   async getRepository(repoPath: string): Promise<Repository> {
@@ -804,13 +864,21 @@ export class GitService {
     offset = 0,
     options?: CommitFilterOptions
   ): Promise<Commit[]> {
+    const numericLimit = Number(limit);
+    const numericOffset = Number(offset);
+    const safeLimit = Number.isFinite(numericLimit)
+      ? Math.max(1, Math.min(1000, Math.trunc(numericLimit)))
+      : 100;
+    const safeOffset = Number.isFinite(numericOffset)
+      ? Math.max(0, Math.trunc(numericOffset))
+      : 0;
     const args = [
       "log",
       "--all",
       "--pretty=format:%H|%P|%an|%ae|%ct|%s|%D",
-      `--skip=${offset}`,
+      `--skip=${safeOffset}`,
       `-n`,
-      `${limit}`
+      `${safeLimit}`
     ];
 
     if (options) {
@@ -903,6 +971,7 @@ export class GitService {
   }
 
   async checkoutBranch(repoPath: string, branchName: string): Promise<void> {
+    assertSafeGitRef(branchName, "branch name");
     try {
       await this.runWithRetry(["checkout", branchName], repoPath);
     } catch (error) {
@@ -912,6 +981,7 @@ export class GitService {
   }
 
   async mergeBranch(repoPath: string, branchName: string): Promise<void> {
+    assertSafeGitRef(branchName, "branch name");
     try {
       await this.runWithRetry(["merge", branchName], repoPath);
     } catch (error: any) {
@@ -931,6 +1001,7 @@ export class GitService {
   }
 
   async getStashFiles(repoPath: string, index: string): Promise<string[]> {
+    assertSafeGitRef(index, "stash selector");
     try {
       // 1. Try modern command (includes tracked + untracked)
       try {
@@ -961,6 +1032,7 @@ export class GitService {
   }
 
   async getStashFileDiff(repoPath: string, index: string, filePath: string): Promise<string> {
+    assertSafeGitRef(index, "stash selector");
     try {
       // Stash is a commit with potentially 3 parents:
       // Parent 1 (index^1): Original commit
@@ -989,9 +1061,13 @@ export class GitService {
   }
 
   async getReflog(repoPath: string, limit = 100): Promise<any[]> {
+    const numericLimit = Number(limit);
+    const safeLimit = Number.isFinite(numericLimit)
+      ? Math.max(1, Math.min(1000, Math.trunc(numericLimit)))
+      : 100;
     try {
       const output = await this.run(
-        ["reflog", `-n`, `${limit}`, "--pretty=format:%gD|%H|%gs|%ct"],
+        ["reflog", `-n`, `${safeLimit}`, "--pretty=format:%gD|%H|%gs|%ct"],
         repoPath
       );
       
@@ -1041,6 +1117,7 @@ export class GitService {
   }
 
   async applyStash(repoPath: string, index: string): Promise<void> {
+    assertSafeGitRef(index, "stash selector");
     const isConflictMessage = (msg: string) => {
       const lower = msg.toLowerCase();
       return lower.includes("conflict") || 
@@ -1077,10 +1154,13 @@ export class GitService {
   }
 
   async dropStash(repoPath: string, index: string): Promise<void> {
+    assertSafeGitRef(index, "stash selector");
     await this.run(["stash", "drop", "--", index], repoPath);
   }
 
   async createTag(repoPath: string, tagName: string, commitHash?: string, message?: string): Promise<void> {
+    assertSafeGitRef(tagName, "tag name");
+    if (commitHash) assertSafeGitRef(commitHash, "commit hash");
     const args = ["tag", tagName];
     if (message) {
       args.push("-m", message);
@@ -1093,10 +1173,12 @@ export class GitService {
   }
 
   async deleteTag(repoPath: string, tagName: string): Promise<void> {
+    assertSafeGitRef(tagName, "tag name");
     await this.run(["tag", "-d", tagName], repoPath);
   }
 
   async pushTag(repoPath: string, tagName: string): Promise<void> {
+    assertSafeGitRef(tagName, "tag name");
     await this.run(["push", "origin", tagName], repoPath);
   }
 
@@ -1111,6 +1193,9 @@ export class GitService {
   }
 
   async getGlobalConfig(key: string): Promise<string> {
+    if (!isAllowedGitConfigKey("global", key)) {
+      throw new Error(`Security Error: Reading global git config key '${key}' is not allowed.`);
+    }
     try {
       const output = await this.run(["config", "--global", "--get", key], process.cwd());
       return output.trim();
@@ -1120,10 +1205,16 @@ export class GitService {
   }
 
   async setGlobalConfig(key: string, value: string): Promise<void> {
+    if (!isAllowedGitConfigKey("global", key)) {
+      throw new Error(`Security Error: Writing global git config key '${key}' is not allowed.`);
+    }
     await this.run(["config", "--global", key, value], process.cwd());
   }
 
   async getLocalConfig(repoPath: string, key: string): Promise<string> {
+    if (!isAllowedGitConfigKey("local", key)) {
+      throw new Error(`Security Error: Reading local git config key '${key}' is not allowed.`);
+    }
     try {
       const output = await this.run(["config", "--local", "--get", key], repoPath);
       return output.trim();
@@ -1133,11 +1224,15 @@ export class GitService {
   }
 
   async setLocalConfig(repoPath: string, key: string, value: string): Promise<void> {
+    if (!isAllowedGitConfigKey("local", key)) {
+      throw new Error(`Security Error: Writing local git config key '${key}' is not allowed.`);
+    }
     await this.run(["config", "--local", key, value], repoPath);
   }
 
 
   async getCommitDetails(repoPath: string, commitHash: string): Promise<Commit> {
+    assertSafeGitRef(commitHash, "commit hash");
     const args = ["show", "--pretty=format:%H|%P|%an|%ae|%ad|%s", "--numstat", "--date=raw", commitHash];
     const tagArgs = ["tag", "--contains", commitHash];
     const branchArgs = ["branch", "--contains", commitHash, "--format=%(refname:short)"];
@@ -1239,6 +1334,7 @@ export class GitService {
 
 
   async getRemoteUrl(repoPath: string, remoteName: string = "origin"): Promise<string> {
+    assertSafeGitRef(remoteName, "remote name");
     try {
       const output = await this.run(["remote", "get-url", remoteName], repoPath);
       return output.trim();
@@ -1277,6 +1373,7 @@ export class GitService {
   }
 
   async getDiff(repoPath: string, commitHash: string, filePath: string): Promise<string> {
+    if (commitHash) assertSafeGitRef(commitHash, "commit hash");
     try {
       // 1. Handle Untracked / Unstaged / Staged / Commit Diffs
       let args: string[] = [];
@@ -1413,18 +1510,16 @@ export class GitService {
   }
 
   private validatePath(repoPath: string, filePath: string): string {
-    const absoluteRepoPath = path.resolve(repoPath);
-    const absoluteFilePath = path.resolve(repoPath, filePath);
-
     // Security Check: Ensure repoPath is explicitly allowed
-    if (this.allowedRepositories.size > 0 && !this.allowedRepositories.has(absoluteRepoPath)) {
-      throw new Error(`Security Violation: Repository path '${repoPath}' is not authorized.`);
-    }
+    this.validateRepoPath(repoPath);
 
-    if (!absoluteFilePath.startsWith(absoluteRepoPath)) {
-      throw new Error("Security Violation: Path traversal attempt detected.");
+    // Resolve symlinks for existing components, including parent directories
+    // when the final file does not exist yet.
+    const safePath = resolveContainedPath(repoPath, filePath);
+    if (!safePath) {
+      throw new Error("Security Violation: Path traversal or symlink escape attempt detected.");
     }
-    return absoluteFilePath;
+    return safePath;
   }
 
   private async isBinaryFile(fullPath: string): Promise<boolean> {

@@ -8,6 +8,7 @@ import { logError } from './logger-service';
 export class AuthService {
   private server: net.Server | null = null;
   private socketPath: string = '';
+  private runtimeDir: string | null = null;
   private activeSocket: net.Socket | null = null;
   private mainWindow: BrowserWindow | null = null;
 
@@ -23,24 +24,40 @@ export class AuthService {
     if (process.platform === 'win32') {
       return path.join('\\\\.\\pipe', `gitcanopy-auth-${process.pid}`);
     }
-    return path.join(os.tmpdir(), `gitcanopy-auth-${process.pid}.sock`);
+    if (!this.socketPath) {
+      // Create a private (0700) directory with an unpredictable name instead of
+      // exposing a predictable socket directly in the shared temp directory.
+      const runtimeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gitcanopy-auth-'));
+      try {
+        fs.chmodSync(runtimeDir, 0o700);
+      } catch (e) {
+        logError('AuthService', `Failed to secure auth runtime directory: ${e}`);
+      }
+      this.runtimeDir = runtimeDir;
+      this.socketPath = path.join(runtimeDir, 's');
+    }
+    return this.socketPath;
   }
 
   public async start(): Promise<string> {
     if (this.server) return this.socketPath;
 
-    // Clean up existing socket file if needed
-    if (process.platform !== 'win32' && fs.existsSync(this.socketPath)) {
+    // Ensure path is initialized even if start() is called directly.
+    const socketPath = this.getSocketPath();
+
+    // Clean up a stale socket inside our own private directory if needed
+    if (process.platform !== 'win32' && fs.existsSync(socketPath)) {
       try {
-        fs.unlinkSync(this.socketPath);
+        fs.unlinkSync(socketPath);
       } catch (_e) { /* ignore */ }
     }
 
     return new Promise((resolve, reject) => {
       this.server = net.createServer((socket) => {
         this.activeSocket = socket;
-        
+
         socket.on('data', (data) => {
+          if (this.activeSocket !== socket) return;
           const prompt = data.toString();
           this.handleAuthRequest(prompt);
         });
@@ -51,21 +68,24 @@ export class AuthService {
         });
 
         socket.on('close', () => {
-          this.cleanupActiveRequest();
+          // Ignore late close events from a socket that has already been replaced.
+          if (this.activeSocket === socket) {
+            this.cleanupActiveRequest();
+          }
         });
       });
 
-      this.server.listen(this.socketPath, () => {
+      this.server.listen(socketPath, () => {
         // Secure the socket file permissions on Unix systems
         if (process.platform !== 'win32') {
           try {
-            fs.chmodSync(this.socketPath, 0o600);
+            fs.chmodSync(socketPath, 0o600);
           } catch (e) {
             logError('AuthService', `Failed to set socket permissions: ${e}`);
           }
         }
         // console.log('[AuthService] Listening on', this.socketPath);
-        resolve(this.socketPath);
+        resolve(socketPath);
       });
 
       this.server.on('error', (err) => {
@@ -78,6 +98,25 @@ export class AuthService {
     if (this.server) {
       this.server.close();
       this.server = null;
+    }
+    if (this.activeSocket && !this.activeSocket.destroyed) {
+      this.activeSocket.destroy();
+    }
+    this.cleanupActiveRequest();
+
+    if (process.platform !== 'win32') {
+      try {
+        if (this.socketPath && fs.existsSync(this.socketPath)) {
+          fs.unlinkSync(this.socketPath);
+        }
+      } catch (_e) { /* ignore */ }
+      try {
+        if (this.runtimeDir) {
+          fs.rmdirSync(this.runtimeDir);
+        }
+      } catch (_e) { /* ignore */ }
+      this.runtimeDir = null;
+      this.socketPath = '';
     }
   }
 

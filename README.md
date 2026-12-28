@@ -98,7 +98,7 @@ GitCanopy leverages a modern, type-safe stack designed for security, performance
 
 ### 🍄 Mycelia & MCP (Model Context Protocol)
 
-GitCanopy v1.3.0 introduced **Mycelia**, an agentic core built on the [Model Context Protocol](https://modelcontextprotocol.io). v1.4.0 hardened the agent loop and state layer; v1.4.1 made one-shot AI features surface real provider errors and handle multi-part Gemini responses; v1.4.2 updates the default Gemini model, migrates retired saved models, and replays Gemini 3 thought signatures in multi-step tool calls.
+GitCanopy v1.3.0 introduced **Mycelia**, an agentic core built on the [Model Context Protocol](https://modelcontextprotocol.io). v1.4.0 hardened the agent loop and state layer; v1.4.1 made one-shot AI features surface real provider errors and handle multi-part Gemini responses; v1.4.2 updates the default Gemini model, migrates retired saved models, replays Gemini 3 thought signatures in multi-step tool calls, and hardens the renderer, IPC, Git, and credential boundaries.
 
 - **Native GitLab Integration:** Link your GitLab account to manage issues, merge requests, and pipelines directly from the Mycelia agent pane.
 - **Bounded Multi-Step Reasoning:** For natural-language requests, Mycelia runs a bounded tool loop (up to **5 tool steps per turn**). Each tool result is fed back to the model so it can decide the next step, and the run ends with a final answer that cannot call further tools. Works with Gemini, OpenAI, and Claude.
@@ -106,6 +106,7 @@ GitCanopy v1.3.0 introduced **Mycelia**, an agentic core built on the [Model Con
 - **Resilient Tooling:** MCP tool calls time out after 45s (override with `GITCANOPY_MCP_TIMEOUT_MS`), AI requests time out after 120s with retries/backoff on `429`/`503`, tool errors are fed back to the model for recovery, and a **Stop** control cancels an in-flight turn.
 - **Persistent Memory:** Chat history (including step traces) is persisted per repository in `chat-history.json` and restored across restarts. `@clear` clears the current repository's history.
 - **MCP-Based Architecture:** Mycelia talks to external tools over the Model Context Protocol (stdio transport). GitLab is built in; the MCP service layer is designed so additional stdio servers can be added (only GitLab is configurable from the UI today).
+- **Hardened Boundaries (v1.4.2):** Diff headers render as plain text, external links allow only `http`/`https`, navigation is pinned to the app document under a strict CSP, Git refs reject option-like values, raw Git flags that execute commands or touch files outside the repository are blocked, file access resolves symlinks safely, and the GitLab MCP package is version-pinned.
 
 ### 🧠 AI Integration Flow
 

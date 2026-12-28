@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { McpService, withTimeout } from "./mcp-service";
+import { GITLAB_MCP_PACKAGE, McpService, withTimeout } from "./mcp-service";
 
 const originalTimeout = process.env.GITCANOPY_MCP_TIMEOUT_MS;
 
@@ -27,6 +27,25 @@ describe("withTimeout", () => {
 
   test("propagates rejections", async () => {
     await expect(withTimeout(Promise.reject(new Error("boom")), 50, "test")).rejects.toThrow("boom");
+  });
+});
+
+describe("McpService GitLab connection", () => {
+  test("pins the MCP package version and keeps the token out of process arguments", async () => {
+    const service = new McpService();
+    let captured: any;
+    (service as any).connectServer = async (config: any) => {
+      captured = config;
+    };
+
+    await service.connectGitLab("secret-token", "https://gitlab.example.com/api/v4");
+
+    expect(captured.command).toBe("npx");
+    expect(captured.args).toEqual(["-y", GITLAB_MCP_PACKAGE]);
+    expect(GITLAB_MCP_PACKAGE).toMatch(/@zereight\/mcp-gitlab@\d+\.\d+\.\d+$/);
+    expect(captured.args.join(" ")).not.toContain("secret-token");
+    expect(captured.env.GITLAB_PERSONAL_ACCESS_TOKEN).toBe("secret-token");
+    expect(captured.env.GITLAB_API_URL).toBe("https://gitlab.example.com/api/v4");
   });
 });
 

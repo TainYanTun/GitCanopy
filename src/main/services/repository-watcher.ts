@@ -33,8 +33,11 @@ export class RepositoryWatcher {
       this.debounceTimers.set(
         key,
         setTimeout(() => {
-          callback(event);
           this.debounceTimers.delete(key);
+          // A pause may have started after this timer was scheduled (e.g. the
+          // app's own commit operation); do not emit stale events while paused.
+          if (this.isPaused) return;
+          callback(event);
         }, 300),
       ); // 300ms debounce — absorbs rapid file-save bursts
 
@@ -158,6 +161,13 @@ export class RepositoryWatcher {
   }
 
   async unwatchRepository(repoPath: string): Promise<void> {
+    const prefix = `${repoPath}:`;
+    for (const [key, timer] of this.debounceTimers) {
+      if (key.startsWith(prefix)) {
+        clearTimeout(timer);
+        this.debounceTimers.delete(key);
+      }
+    }
     const watcher = this.watchers.get(repoPath);
     if (watcher) {
       await watcher.close();

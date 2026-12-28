@@ -23,6 +23,9 @@ export type ToolSchemaProvider = 'gemini' | 'openai' | 'claude';
 const DEFAULT_MCP_REQUEST_TIMEOUT_MS = 45_000;
 const MCP_HANDSHAKE_TIMEOUT_MS = 30_000;
 
+/** Pinned so a compromised or breaking upstream release cannot run automatically. */
+export const GITLAB_MCP_PACKAGE = '@zereight/mcp-gitlab@3.5.4';
+
 /** Rejects if a promise does not settle within the given timeout. */
 export function withTimeout<T>(promise: PromiseLike<T>, timeoutMs: number, label: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -193,7 +196,7 @@ export class McpService extends EventEmitter {
       id: 'gitlab',
       name: 'GitLab',
       command: 'npx',
-      args: ['-y', '@zereight/mcp-gitlab'],
+      args: ['-y', GITLAB_MCP_PACKAGE],
       env,
     });
   }

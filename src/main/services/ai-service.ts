@@ -194,6 +194,15 @@ export class AiService {
     return message;
   }
 
+  /** Parses a provider JSON body with a readable error on malformed payloads. */
+  private async parseProviderJson(response: any, provider: AiProvider): Promise<any> {
+    try {
+      return await response.json();
+    } catch {
+      throw new Error(`${this.providerLabel(provider)} returned an invalid JSON response.`);
+    }
+  }
+
 
   private providerLabel(provider: AiProvider): string {
     if (provider === 'openai') return 'OpenAI';
@@ -337,18 +346,12 @@ export class AiService {
       throw new Error(`Provider ${provider} not supported.`);
     }
 
-    const label = this.providerLabel(provider);
     if (!response.ok) {
       const detail = await this.extractErrorDetail(response);
       throw new Error(this.formatHttpError(provider, response.status, detail));
     }
 
-    let data: any;
-    try {
-      data = await response.json();
-    } catch {
-      throw new Error(`${label} returned an invalid JSON response.`);
-    }
+    const data = await this.parseProviderJson(response, provider);
 
     const text =
       provider === 'gemini'
@@ -801,7 +804,7 @@ Response: git reset --soft HEAD~1
         const detail = await this.extractErrorDetail(response);
         throw new Error(this.formatHttpError('gemini', response.status, detail));
       }
-      const data = await response.json();
+      const data = await this.parseProviderJson(response, 'gemini');
       const parts: any[] = data.candidates?.[0]?.content?.parts || [];
       const functionPart = parts.find((part: any) => part?.functionCall);
 
@@ -818,7 +821,9 @@ Response: git reset --soft HEAD~1
           },
         };
       }
-      return { message: this.extractGeminiText(data) || "No response." };
+      const geminiText = this.extractGeminiText(data);
+      if (!geminiText) throw new Error(this.describeEmptyResponse(data, 'gemini'));
+      return { message: geminiText };
     }
 
     if (provider === 'openai') {
@@ -887,7 +892,7 @@ Response: git reset --soft HEAD~1
         const detail = await this.extractErrorDetail(response);
         throw new Error(this.formatHttpError('openai', response.status, detail));
       }
-      const data = await response.json();
+      const data = await this.parseProviderJson(response, 'openai');
       const message = data.choices?.[0]?.message;
 
       if (message?.tool_calls?.length) {
@@ -903,7 +908,9 @@ Response: git reset --soft HEAD~1
           toolCall: { name: tc.name, args: parsedArgs },
         };
       }
-      return { message: this.extractOpenAiText(data) || "No response." };
+      const openAiText = this.extractOpenAiText(data);
+      if (!openAiText) throw new Error(this.describeEmptyResponse(data, 'openai'));
+      return { message: openAiText };
     }
 
     if (provider === 'claude') {
@@ -980,7 +987,7 @@ Response: git reset --soft HEAD~1
         const detail = await this.extractErrorDetail(response);
         throw new Error(this.formatHttpError('claude', response.status, detail));
       }
-      const data = await response.json();
+      const data = await this.parseProviderJson(response, 'claude');
       const blocks: any[] = data.content || [];
       const toolUse = blocks.find((block: any) => block?.type === 'tool_use');
       if (toolUse) {
@@ -989,7 +996,9 @@ Response: git reset --soft HEAD~1
           toolCall: { name: toolUse.name, args: toolUse.input || {} },
         };
       }
-      return { message: this.extractClaudeText(data) || "No response." };
+      const claudeText = this.extractClaudeText(data);
+      if (!claudeText) throw new Error(this.describeEmptyResponse(data, 'claude'));
+      return { message: claudeText };
     }
 
     throw new Error(`Unsupported AI provider: ${provider}`);

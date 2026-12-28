@@ -35,6 +35,10 @@ const Cell = ({ line, isSplit }: { line: DiffLine; isSplit: boolean }) => {
   const isHunk = line.type === "hunk";
   const isInfo = line.type === "info";
   const isEmpty = line.type === "empty";
+  // Only code lines are highlighted to HTML by the diff worker (which escapes
+  // them). Info/hunk lines are raw diff headers and are rendered as plain text
+  // so repository-controlled paths/content cannot inject markup.
+  const isHighlightedCode = isAddition || isDeletion || line.type === "context";
 
   return (
     <div
@@ -68,18 +72,28 @@ const Cell = ({ line, isSplit }: { line: DiffLine; isSplit: boolean }) => {
 
       {/* Content */}
       <div className="flex-1 overflow-x-auto custom-scrollbar-h">
-        <pre
-          className={`px-3 whitespace-pre font-mono text-[12px] leading-6 ${
-            isAddition
-              ? "text-green-700 dark:text-green-300"
-              : isDeletion
-                ? "text-red-700 dark:text-red-300"
-                : isHunk
-                  ? "text-zed-accent opacity-80"
+        {isHighlightedCode ? (
+          <pre
+            className={`px-3 whitespace-pre font-mono text-[12px] leading-6 ${
+              isAddition
+                ? "text-green-700 dark:text-green-300"
+                : isDeletion
+                  ? "text-red-700 dark:text-red-300"
                   : "text-zed-text dark:text-zed-dark-text opacity-90"
-          }`}
-          dangerouslySetInnerHTML={{ __html: line.content }}
-        />
+            }`}
+            dangerouslySetInnerHTML={{ __html: line.content }}
+          />
+        ) : (
+          <pre
+            className={`px-3 whitespace-pre font-mono text-[12px] leading-6 ${
+              isHunk
+                ? "text-zed-accent opacity-80"
+                : "text-zed-text dark:text-zed-dark-text opacity-90"
+            }`}
+          >
+            {line.content}
+          </pre>
+        )}
       </div>
     </div>
   );

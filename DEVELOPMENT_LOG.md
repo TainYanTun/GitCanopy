@@ -2,6 +2,24 @@
 
 This document tracks the features and fixes implemented in the GitCanopy codebase.
 
+## [2026-12-29] - Security Audit & Hardening (v1.4.2)
+
+### Findings Fixed
+
+- **Stored XSS in the diff viewer:** `DiffModal` used `dangerouslySetInnerHTML` for every diff line, while the worker only escaped code lines. `info`/`hunk` lines are now rendered as plain React text; highlighted additions/deletions/context remain escaped by the worker.
+- **Unvalidated external/navigation URLs:** `setWindowOpenHandler` passed any URL to `shell.openExternal`, and production `will-navigate` allowed any `file:` URL. Both now use pure guards (`isSafeExternalUrl`, `isAppNavigationAllowed`), with tests.
+- **Raw Git option injection:** The raw command palette accepted flags that execute local commands (`--upload-pack`, `--receive-pack`, `--exec`, `rebase -x`), read arbitrary files (`--no-index`, `-F`/`--file`), write arbitrary files (`--output`), read pathspec files, or invoke external diff drivers. The guard now blocks these after the subcommand as well as globally.
+- **Typed Git IPC option injection:** Ref/branch/tag/stash values passed directly to Git could start with `-`. Added `isSafeGitRef`/`assertSafeGitRef` and applied it to commit details/diffs, branch checkout/merge, reset, tag create/delete/push, stash apply/drop/files/diff, and remote lookup. Numeric limits are clamped.
+- **Symlink/path escapes:** `validatePath` trusted lexical containment when the destination did not exist, allowing writes through a symlinked directory. Added `resolveContainedPath`, which resolves existing ancestors and rejects broken/escaping links; used by Git file reads/writes and `get-file-data-url`.
+- **Repository/clone authorization:** `get-repository` allow-listed paths before validation and never removed failures. Added `openRepository` (allow-list only after validating a work tree). Clone destinations must come from the native directory picker, and `extractRepoNameFromUrl` prevents `..`/separator traversal in URL-derived names.
+- **Askpass socket exposure/race:** Replaced the predictable `/tmp/gitcanopy-auth-<pid>.sock` with a private `0700` `mkdtemp` runtime directory, ignore close events from replaced sockets, and clean up on quit.
+- **Atomic settings, watcher timers, MCP supply chain:** Settings writes use temp-file + rename with `0600`; debounce timers are cleared on unwatch; GitLab MCP is pinned to `@zereight/mcp-gitlab@3.5.4` with the token still passed only via environment.
+- **Provider response robustness:** Empty/blocked/malformed provider payloads now surface descriptive errors in agent cycles and one-shot generation.
+
+### Testing
+
+- Added unit tests for dangerous raw-command flags, safe flags with similar names, ref validation, clone URL sanitization, symlink/traversal containment (including symlinked parent directories), MCP package pinning, and empty/malformed provider responses. Suite now has **70 tests**.
+
 ## [2026-12-25] - Gemini Model Catalog & Thought Signatures (v1.4.2)
 
 ### Fixes
@@ -14,7 +32,7 @@ This document tracks the features and fixes implemented in the GitCanopy codebas
 
 ### Testing
 
-- Added tests for the new default, retired-model migration, custom model preservation, and thought-signature round-tripping. Verified live against Gemini 3.5 Flash-Lite: AI Insight returned an explanation, and a two-turn tool call completed with the signature replayed. Suite now has 59 tests.
+- Added tests for the new default, retired-model migration, custom model preservation, and thought-signature round-tripping. Verified live against Gemini 3.5 Flash-Lite: AI Insight returned an explanation, and a two-turn tool call completed with the signature replayed. At this stage the suite had 59 tests.
 
 ## [2026-12-25] - AI Insight Error Reporting & Response Parsing (v1.4.1)
 

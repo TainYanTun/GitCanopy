@@ -216,6 +216,6 @@ GitCanopy v1.4.2 is a complete, packaged Electron application featuring:
 ✅ **AI integration** (Gemini, OpenAI, Claude): commit messages, code review, security audit, conflict resolution, natural-language Git commands
 ✅ **Mycelia agent:** bounded multi-step MCP tool loop (max 5 steps), visible per-step trace, cancellation and timeouts, persisted per-repository chat history
 ✅ **GitLab integration:** issues, merge requests, pipelines via the GitLab MCP server, plus self-hosted GitLab support
-✅ **Security:** encrypted token storage (`safeStorage`), repository path allow-listing, raw-command whitelist, sensitive-file staging guard
+✅ **Security:** encrypted token storage (`safeStorage`), validated repository/clone path handling with symlink containment, hardened raw-command/ref guards, strict CSP and URL checks, sensitive-file staging guard
 
 See [README.md](README.md), [documentation.md](documentation.md), and [CHANGE_LOG.md](CHANGE_LOG.md) for details.

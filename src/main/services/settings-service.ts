@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'fs';
+import { readFileSync, writeFileSync, renameSync, existsSync, mkdirSync } from 'fs';
 import { join } from 'path';
 import { safeStorage } from 'electron';
 import { AppSettings } from '../../shared/types';
@@ -92,7 +92,13 @@ export class SettingsService {
       // Validate settings before saving
       const validatedSettings = validateSettings(settingsToSave);
 
-      writeFileSync(this.settingsPath, JSON.stringify(validatedSettings, null, 2));
+      // Atomic write: a crash mid-save must not corrupt the existing settings file
+      const tmpPath = `${this.settingsPath}.tmp`;
+      writeFileSync(tmpPath, JSON.stringify(validatedSettings, null, 2), {
+        encoding: 'utf8',
+        mode: 0o600,
+      });
+      renameSync(tmpPath, this.settingsPath);
     } catch (error) {
       logError("SettingsService", `Failed to save settings: ${error}`);
       throw new Error('Could not save settings');

@@ -1,4 +1,4 @@
-## [1.4.2] - 2026-12-25
+## [1.4.2] - 2026-12-29
 
 ### Fixes
 - **Current Gemini default:** New installs default to `gemini-3.5-flash-lite`, which Google currently serves to new API keys. Gemini 2.5 models are retired for new users and return 404.
@@ -6,7 +6,16 @@
 - **Gemini model picker:** Settings now suggests current models and accepts any custom Gemini model ID.
 - **Gemini 3 agent tool calls:** The agent loop preserves and replays `thoughtSignature` from Gemini function-call parts, fixing `400 Function call is missing a thought_signature` on multi-step turns.
 - **Actionable model errors:** Gemini 404 responses now append a hint to choose a current model in Settings → AI Assistant.
-- Expanded the unit suite to 59 tests, including retired-model migration and thought-signature round-tripping.
+- **Safer AI failures:** Provider responses that are empty, blocked, or malformed now raise a clear, actionable error instead of a generic placeholder in both one-shot calls and agent cycles.
+
+### Security & Reliability
+- **Diff rendering XSS fixed:** Non-code diff lines (`info`, `hunk`, `empty`) are rendered as plain text; only escaped, highlighted code lines use HTML. Malicious repository paths or hunk headers can no longer inject markup.
+- **Navigation and CSP tightened:** Production `will-navigate` is pinned to the app's own `index.html`; `setWindowOpenHandler` and `open-external` allow only `http`/`https`; production CSP no longer permits remote images or renderer network connections.
+- **Raw Git command guard hardened:** Blocks command-execution flags (`--upload-pack`, `--receive-pack`, `--exec`, rebase `-x`), arbitrary file write/read flags (`--output`, `--no-index`, `--pathspec-from-file`, `--ext-diff`, commit/tag `-F`/`--file`), and option-like refs/stash selectors passed to typed Git IPC methods.
+- **Path containment hardened:** Repository file reads/writes resolve symlinks for existing components (including parent directories of new files) and reject escapes. Repository paths are allow-listed only after validating a real Git work tree; clone destinations must come from the native directory picker and clone names are derived safely from the URL.
+- **Credential/socket hygiene:** The Git askpass socket now lives in a private `0700` runtime directory with an unpredictable name, fixes a socket close race, and is cleaned up on quit.
+- **Reliability:** Settings are written atomically with `0600` permissions; repository-watcher debounce timers are cleared on unwatch; the GitLab MCP server is pinned to `@zereight/mcp-gitlab@3.5.4` instead of floating `latest`.
+- Expanded the unit suite to **70 tests**, including retired-model migration, thought-signature round-tripping, raw-command flag blocking, ref validation, clone-name sanitization, symlink containment, and MCP package pinning.
 
 ## [1.4.1] - 2026-12-25
 
