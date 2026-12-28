@@ -41,14 +41,15 @@ GitCanopy is a high-performance, minimalist desktop Git client (Electron + React
 
 ### AI providers & models
 - **Google Gemini** is the default (default model `gemini-3.5-flash-lite`; current models are suggested in Settings, any custom model ID can be entered, and retired saved models are migrated automatically).
-- **OpenAI** and **Anthropic Claude** are selectable in Settings and supported in the agent loop, not just for one-shot generation.
-- The selected model is never silently downgraded.
+- **OpenAI** uses the Responses API with default `gpt-6.2-sol`, `store: false`, and replay of reasoning/function-call items across tool steps.
+- **Anthropic Claude** uses the Messages API (`anthropic-version: 2026-10-21`) with default `claude-sonnet-5-6` and replays thinking/tool_use blocks with tool results.
+- Current models are suggested in Settings for all three providers, custom model IDs are accepted, and retired saved IDs (`gemini-2.5-*`, `gpt-4o`, `claude-3-5-sonnet-latest`, etc.) migrate to the provider default. The selected model is never silently downgraded.
 
 ### Error handling & edge cases
 - **Agent loop:** capped at 5 tool steps; final no-tools turn guarantees a summary; tool failures are recorded as `FAILED` steps and returned to the model as feedback so it can recover.
 - **Model failures:** if the LLM fails mid-turn, the last tool result is summarized or shown raw with a notice — results are never silently lost.
 - **Actionable AI errors:** one-shot AI features (AI Insight, review, audit, commit message, conflict resolution) surface the provider's actual HTTP error instead of placeholder text; Gemini text extraction joins all non-thought parts so reasoning models work correctly.
-- **Gemini 3 tool calls:** the agent loop preserves and replays Gemini `thoughtSignature` values across tool steps, and model-unavailable 404 errors include a Settings hint pointing to current models.
+- **Provider tool-call state:** the agent loop preserves and replays Gemini `thoughtSignature` values, OpenAI reasoning/function_call items, and Claude thinking/tool_use blocks across tool steps. Model-unavailable errors for all three providers include a Settings hint pointing to current models.
 - **Timeouts & cancellation:** MCP handshake/discovery 30s, tool calls 45s, AI HTTP 120s; `AbortSignal` cancellation propagates through HTTP requests and is checked between loop steps.
 - **Missing context:** if a tool requires a GitLab project ID/path and none is configured, Mycelia asks for it instead of calling with incomplete arguments.
 - **MCP lifecycle:** saving/clearing GitLab credentials reconnects/disconnects the server; replacing a server terminates the previous process cleanly and ignores stale exit events.
@@ -70,19 +71,19 @@ bun test
 bun run type-check
 bun run lint:js
 ```
-The Bun unit suite (73 tests) covers settings validation (window state, credentials, models), AI request retries/timeouts/cancellation and Gemini/OpenAI/Claude agent cycles, empty/malformed provider responses, MCP tool registry collisions/timeouts/schema cleaning, package pinning and live refresh/reconnect, the bounded agent loop and step trace, direct `@tool` parsing, raw Git command flag blocking, Git ref validation, clone-name sanitization, symlink-safe path containment, commit/branch classification, and per-repository chat-history persistence — with no Electron runtime required.
+The Bun unit suite (80 tests, 375 assertions) covers settings validation (window state, credentials, models, retired-model migration), AI request retries/timeouts/cancellation and Gemini/OpenAI/Claude agent cycles, OpenAI Responses API and Claude thinking-block replay, JSON output mode, empty/malformed provider responses, model-not-found hints, MCP tool registry collisions/timeouts/schema cleaning, package pinning and live refresh/reconnect, the bounded agent loop and step trace, direct `@tool` parsing, raw Git command flag blocking, Git ref validation, clone-name sanitization, symlink-safe path containment, commit/branch classification, and per-repository chat-history persistence — with no Electron runtime required. OpenAI and Claude request/response contracts are verified with mocked HTTP responses; live calls require provider API keys.
 
 ## 🚀 Challenges we ran into
 - **Agentic reliability:** getting tool parameters right (e.g., GitLab project IDs vs paths), handling tool errors gracefully, and preventing infinite tool loops without losing the user's answer. We solved this with explicit project-context injection into schema-declared fields, error feedback as tool results, a 5-step cap, and a forced final no-tools turn.
 - **Resilient orchestration:** LLM and MCP requests can hang or rate-limit. We added per-request timeouts, retry/backoff for `429`/`503`, cancellation, and an MCP request timeout guard.
-- **Provider parity:** Gemini, OpenAI, and Claude use different tool-schema casing and message formats. We normalize schemas per provider and implemented tool-loop support for all three.
+- **Provider parity:** Gemini, OpenAI, and Claude use different tool-schema casing, message formats, and reasoning state. We normalize schemas per provider, migrated OpenAI to the Responses API, replay Gemini thought signatures / OpenAI reasoning items / Claude thinking blocks, and migrated retired model defaults.
 - **Security:** keeping credentials out of process arguments, encrypting tokens at rest, blocking dangerous raw Git flags (command execution, arbitrary file read/write), preventing symlink/path escapes, and avoiding accidental secret staging.
 
 ## 🏆 Accomplishments that we're proud of
 - **Beyond the chatbot:** Mycelia executes real GitLab workflows through MCP, shows every step it took, and degrades gracefully when the model or a tool fails.
 - **Stateful and inspectable:** persisted per-repository conversations with step traces make the agent's behavior auditable across restarts.
 - **A unified aesthetic:** a Zed-inspired, information-dense UI that keeps the commit DAG legible at high frame rates.
-- **Honest engineering:** 73 runnable unit tests, strict TypeScript, and documentation aligned with what is actually shipped.
+- **Honest engineering:** 80 runnable unit tests, strict TypeScript, and documentation aligned with what is actually shipped.
 
 ## 🧠 What we learned
 The future of developer tools is **agentic integration** rather than "adding AI." MCP makes GitCanopy extensible: today the built-in integration is GitLab, and the same service layer can host additional stdio MCP servers. We also learned that reliability — bounded loops, timeouts, cancellation, persisted state, and visible traces — matters as much as the model's intelligence.

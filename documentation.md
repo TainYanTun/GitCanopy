@@ -49,8 +49,8 @@ Access the Mycelia pane to engage in a context-aware dialogue.
 - **Persistent Per-Repository Memory:** Conversation history (including step traces) is stored in `chat-history.json` under the app data directory, keyed by repository path, and restored when you reopen the repo. The last 10 messages are sent as model context; `@clear` clears the current repository's history.
 - **Visible Step Trace:** Every tool execution is shown as a step with tool name, arguments, status (`OK`/`FAILED`), duration, and error message — live while the turn runs and attached to the finished message.
 - **Professional Summarization:** Mycelia doesn't just show raw JSON. It uses your configured AI provider to transform tool outputs into structured, beautiful Markdown reports. If summarization fails, the raw tool output is shown with a notice instead of losing the result.
-- **Provider Support:** Agent tool-calling works with Gemini, OpenAI, and Claude (selected in Settings → AI Assistant).
-- **Standardized Loading States:** High-fidelity spinners and skeleton loaders provide real-time feedback during long-running agentic tasks.
+- **Provider Support:** Agent tool-calling works with Gemini, OpenAI, and Claude (selected in Settings → AI Assistant). OpenAI uses the Responses API with stateless reasoning-item replay, and Claude replays adaptive-thinking blocks with tool results.
+- **Loading states without flashes:** Short local operations resolve before any skeleton or spinner appears; loading indicators are delayed briefly and existing content stays visible during refreshes.
 
 ---
 
@@ -59,7 +59,7 @@ Access the Mycelia pane to engage in a context-aware dialogue.
 - **Agent loop limits:** At most 5 tool executions per user turn; the final turn disables tools so the model summarizes instead of looping indefinitely.
 - **Tool failures:** MCP tool errors are captured in the step trace and returned to the model as tool feedback so it can retry or explain the failure. If the model itself fails mid-turn, the last tool result is summarized (or shown raw) with a notice.
 - **Timeouts & retries:** MCP handshake/discovery requests time out after 30s; tool calls after 45s (`GITCANOPY_MCP_TIMEOUT_MS`). The MCP status panel Refresh action re-discovers tools on a live connection or reconnects GitLab with saved credentials, keeps current content visible while working, and reports failures inline. AI HTTP requests time out after 120s, retry on `429`/`503` with exponential backoff, and abort cleanly when the user presses Stop.
-- **Actionable AI errors:** One-shot AI features (AI Insight, code review, security audit, commit messages, conflict resolution, Git command translation, error analysis) check HTTP status and throw the provider's error message instead of showing placeholder text. Gemini responses join all non-thought text parts, so reasoning models are handled correctly.
+- **Actionable AI errors:** One-shot AI features (AI Insight, code review, security audit, commit messages, conflict resolution, Git command translation, error analysis) check HTTP status and throw the provider's error message instead of showing placeholder text. Gemini responses join all non-thought text parts, so reasoning models are handled correctly. Model-not-found errors for Gemini, OpenAI, and Claude include a hint with the current recommended model.
 - **Missing context:** If a tool requires a GitLab project identifier and none is configured, Mycelia asks for it instead of calling the tool with incomplete arguments.
 - **Persistence safety:** Settings and chat history are validated before saving; chat history is written atomically (temp file + rename) and corrupt files fall back to an empty history rather than crashing.
 - **Local security:** API tokens are encrypted with Electron `safeStorage` where available. Raw Git commands are restricted to a subcommand whitelist with dangerous global and per-command flags blocked (config/path overrides, `--upload-pack`, `--receive-pack`, `--exec`, rebase `-x`, `--output`, `--no-index`, `--pathspec-from-file`, `--ext-diff`, and commit/tag `-F`/`--file`). Typed Git IPC methods reject option-like refs, file access uses symlink-resolving containment, repository paths are allow-listed only after validation, clone destinations come from the native picker, external/navigation URLs are validated, and staging known sensitive files is blocked.
@@ -76,7 +76,7 @@ bun run lint:js
 bun run build
 ```
 
-Coverage includes: settings validation (window state, credentials, model/provider), AI model selection and request retries/timeouts/cancellation, Gemini/OpenAI/Claude agent cycles and empty/malformed responses, MCP tool registry collisions, tool-call timeouts, package pinning and live refresh/reconnect, the bounded agent loop and step trace, direct `@tool` parsing, raw Git command flag blocking, Git ref validation, clone-name sanitization, symlink-safe path containment, commit/branch classification, and per-repository chat-history persistence (73 tests).
+Coverage includes: settings validation (window state, credentials, model/provider, retired-model migration), AI model selection and request retries/timeouts/cancellation, Gemini/OpenAI/Claude agent cycles and empty/malformed responses, OpenAI Responses API tool/reasoning replay, Claude thinking-block/tool-result replay, MCP tool registry collisions, tool-call timeouts, package pinning and live refresh/reconnect, the bounded agent loop and step trace, direct `@tool` parsing, raw Git command flag blocking, Git ref validation, clone-name sanitization, symlink-safe path containment, commit/branch classification, and per-repository chat-history persistence (80 tests). OpenAI and Claude contracts are covered with mocked HTTP responses; live calls require configured provider keys.
 
 ## 🏗 Architecture Overview
 
@@ -112,8 +112,9 @@ GitCanopy supports **Gemini** (Primary), **OpenAI**, and **Claude** as backend p
 ### 1. Configuration
 Go to **Settings (⌘,)** and navigate to the **AI Assistant** tab.
 - **Provider:** Select Google Gemini (Recommended), OpenAI, or Anthropic Claude.
-- **Model:** Pick a current model from the Settings suggestions or type any Gemini model ID (default: `gemini-3.5-flash-lite`). Saved settings using retired models such as `gemini-2.5-flash` are migrated automatically.
+- **Model:** Pick a current model from the Settings suggestions or type any provider model ID. Defaults are `gemini-3.5-flash-lite` (Gemini), `gpt-6.2-sol` (OpenAI), and `claude-sonnet-5-6` (Claude). Saved settings using retired models such as `gemini-2.5-flash`, `gpt-4o`, or `claude-3-5-sonnet-latest` are migrated automatically.
 - **API Key:** Enter your key (it will be encrypted on disk).
+- **API details:** Gemini uses `generateContent`; OpenAI uses the Responses API (`/v1/responses`, `store: false`); Claude uses the Messages API with `anthropic-version: 2026-10-21`. The agent loop replays Gemini `thoughtSignature`, OpenAI reasoning/function-call items, and Claude thinking/tool_use blocks so multi-step tool calls work on current models.
 
 ### 2. Mycelia & MCP Setup
 1. Enable the **Mycelia Agent** in the sidebar.

@@ -291,7 +291,15 @@ export class GitLabAgentService {
 
       let cycleResult: {
         message: string;
-        toolCall?: { name: string; args: any; thoughtSignature?: string };
+        toolCall?: {
+          name: string;
+          args: any;
+          thoughtSignature?: string;
+          openAiCallId?: string;
+          openAiOutputItems?: any[];
+          claudeContent?: any[];
+          claudeToolUseId?: string;
+        };
       };
       try {
         cycleResult = await aiService.runAgentCycle(
@@ -374,6 +382,18 @@ export class GitLabAgentService {
         result,
         ...(cycleResult.toolCall.thoughtSignature
           ? { thoughtSignature: cycleResult.toolCall.thoughtSignature }
+          : {}),
+        ...(cycleResult.toolCall.openAiCallId
+          ? { openAiCallId: cycleResult.toolCall.openAiCallId }
+          : {}),
+        ...(cycleResult.toolCall.openAiOutputItems?.length
+          ? { openAiOutputItems: cycleResult.toolCall.openAiOutputItems }
+          : {}),
+        ...(cycleResult.toolCall.claudeToolUseId
+          ? { claudeToolUseId: cycleResult.toolCall.claudeToolUseId }
+          : {}),
+        ...(cycleResult.toolCall.claudeContent?.length
+          ? { claudeContent: cycleResult.toolCall.claudeContent }
           : {}),
       });
       lastExecution = { toolName, result };

@@ -1,6 +1,13 @@
 import React, { useState, useEffect } from "react";
 import { AppSettings } from "@shared/types";
-import { DEFAULT_GEMINI_MODEL, GEMINI_MODEL_OPTIONS } from "@shared/ai-models";
+import {
+  CLAUDE_MODEL_OPTIONS,
+  DEFAULT_CLAUDE_MODEL,
+  DEFAULT_GEMINI_MODEL,
+  DEFAULT_OPENAI_MODEL,
+  GEMINI_MODEL_OPTIONS,
+  OPENAI_MODEL_OPTIONS,
+} from "@shared/ai-models";
 import {
   CloseOutlined,
   SaveOutlined,
@@ -229,7 +236,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ visible, onClose, 
                           <label className="text-xs font-bold opacity-70">Gemini Model</label>
                           <input
                             list="gemini-model-options"
-                            value={settings.geminiModel || DEFAULT_GEMINI_MODEL}
+                            value={settings.geminiModel ?? DEFAULT_GEMINI_MODEL}
                             onChange={(e) => setSettings({ ...settings, geminiModel: e.target.value })}
                             placeholder={DEFAULT_GEMINI_MODEL}
                             spellCheck={false}
@@ -268,15 +275,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ visible, onClose, 
                       <div className="space-y-4 animate-in fade-in slide-in-from-top-1">
                         <div className="space-y-1">
                           <label className="text-xs font-bold opacity-70">OpenAI Model</label>
-                          <select
-                            value={settings.openaiModel || 'gpt-4o'}
+                          <input
+                            list="openai-model-options"
+                            value={settings.openaiModel ?? DEFAULT_OPENAI_MODEL}
                             onChange={(e) => setSettings({ ...settings, openaiModel: e.target.value })}
+                            placeholder={DEFAULT_OPENAI_MODEL}
+                            spellCheck={false}
                             className="w-full bg-zed-bg dark:bg-zed-dark-bg border border-zed-border dark:border-zed-dark-border rounded px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-zed-accent dark:text-zed-dark-text"
-                          >
-                            <option value="gpt-4o">GPT-4o (Standard)</option>
-                            <option value="gpt-4o-mini">GPT-4o mini (Fast)</option>
-                            <option value="o1-preview">o1 Preview (Smartest)</option>
-                          </select>
+                          />
+                          <datalist id="openai-model-options">
+                            {OPENAI_MODEL_OPTIONS.map((option) => (
+                              <option key={option.id} value={option.id} label={option.label} />
+                            ))}
+                          </datalist>
+                          <p className="text-[10px] text-zed-muted">
+                            Pick a current model or enter any OpenAI model ID. Retired models (such as GPT-4o) are no longer supported defaults.
+                          </p>
                         </div>
                         <div className="space-y-1">
                           <label className="text-xs font-bold opacity-70">OpenAI API Key</label>
@@ -301,15 +315,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ visible, onClose, 
                       <div className="space-y-4 animate-in fade-in slide-in-from-top-1">
                         <div className="space-y-1">
                           <label className="text-xs font-bold opacity-70">Claude Model</label>
-                          <select
-                            value={settings.claudeModel || 'claude-3-5-sonnet-latest'}
+                          <input
+                            list="claude-model-options"
+                            value={settings.claudeModel ?? DEFAULT_CLAUDE_MODEL}
                             onChange={(e) => setSettings({ ...settings, claudeModel: e.target.value })}
+                            placeholder={DEFAULT_CLAUDE_MODEL}
+                            spellCheck={false}
                             className="w-full bg-zed-bg dark:bg-zed-dark-bg border border-zed-border dark:border-zed-dark-border rounded px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-zed-accent dark:text-zed-dark-text"
-                          >
-                            <option value="claude-3-5-sonnet-latest">Claude 3.5 Sonnet (Best)</option>
-                            <option value="claude-3-5-haiku-latest">Claude 3.5 Haiku (Fastest)</option>
-                            <option value="claude-3-opus-latest">Claude 3 Opus</option>
-                          </select>
+                          />
+                          <datalist id="claude-model-options">
+                            {CLAUDE_MODEL_OPTIONS.map((option) => (
+                              <option key={option.id} value={option.id} label={option.label} />
+                            ))}
+                          </datalist>
+                          <p className="text-[10px] text-zed-muted">
+                            Pick a current model or enter any Claude model ID. Retired models (such as Claude 3.5) no longer accept requests.
+                          </p>
                         </div>
                         <div className="space-y-1">
                           <label className="text-xs font-bold opacity-70">Anthropic API Key</label>

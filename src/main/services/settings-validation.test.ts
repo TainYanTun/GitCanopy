@@ -1,7 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { validateSettings } from "./settings-validation";
 import { AppSettings } from "../../shared/types";
-import { DEFAULT_GEMINI_MODEL } from "../../shared/ai-models";
+import {
+  DEFAULT_CLAUDE_MODEL,
+  DEFAULT_GEMINI_MODEL,
+  DEFAULT_OPENAI_MODEL,
+} from "../../shared/ai-models";
 
 describe("validateSettings", () => {
   test("persists valid window state", () => {
@@ -59,8 +63,8 @@ describe("validateSettings", () => {
       gitlabProjectId: "42",
       gitlabProjectPath: "group/project",
       geminiModel: "gemini-3.5-flash-lite",
-      openaiModel: "gpt-4o",
-      claudeModel: "claude-3-5-sonnet-latest",
+      openaiModel: "gpt-6.2-sol",
+      claudeModel: "claude-sonnet-5-6",
       lastSeenVersion: "1.3.0",
     });
     expect(result.aiProvider).toBe("claude");
@@ -74,8 +78,8 @@ describe("validateSettings", () => {
     expect(result.gitlabProjectId).toBe("42");
     expect(result.gitlabProjectPath).toBe("group/project");
     expect(result.geminiModel).toBe("gemini-3.5-flash-lite");
-    expect(result.openaiModel).toBe("gpt-4o");
-    expect(result.claudeModel).toBe("claude-3-5-sonnet-latest");
+    expect(result.openaiModel).toBe("gpt-6.2-sol");
+    expect(result.claudeModel).toBe("claude-sonnet-5-6");
     expect(result.lastSeenVersion).toBe("1.3.0");
   });
 
@@ -103,6 +107,50 @@ describe("validateSettings", () => {
     expect(
       validateSettings({ theme: "dark", geminiModel: "gemini-custom-preview" }).geminiModel,
     ).toBe("gemini-custom-preview");
+  });
+
+  test("migrates retired OpenAI and Claude models to current defaults", () => {
+    for (const retired of [
+      "gpt-4o",
+      "gpt-4o-mini",
+      "o1-preview",
+      "o3",
+      "o3-pro",
+      "gpt-4.1",
+      "gpt-5",
+      "gpt-5.3-codex",
+    ]) {
+      expect(validateSettings({ theme: "dark", openaiModel: retired }).openaiModel).toBe(
+        DEFAULT_OPENAI_MODEL,
+      );
+    }
+
+    for (const retired of [
+      "claude-3-5-sonnet-latest",
+      "claude-3-5-haiku-latest",
+      "claude-3-opus-latest",
+      "claude-3-7-sonnet-20250219",
+      "claude-sonnet-4-5-20250929",
+    ]) {
+      expect(validateSettings({ theme: "dark", claudeModel: retired }).claudeModel).toBe(
+        DEFAULT_CLAUDE_MODEL,
+      );
+    }
+  });
+
+  test("keeps current and custom OpenAI and Claude model IDs", () => {
+    expect(
+      validateSettings({ theme: "dark", openaiModel: "  gpt-6-luna  " }).openaiModel,
+    ).toBe("gpt-6-luna");
+    expect(
+      validateSettings({ theme: "dark", openaiModel: "gpt-custom-preview" }).openaiModel,
+    ).toBe("gpt-custom-preview");
+    expect(
+      validateSettings({ theme: "dark", claudeModel: "  claude-haiku-5-5  " }).claudeModel,
+    ).toBe("claude-haiku-5-5");
+    expect(
+      validateSettings({ theme: "dark", claudeModel: "claude-custom-preview" }).claudeModel,
+    ).toBe("claude-custom-preview");
   });
 
   test("drops unknown AI provider", () => {

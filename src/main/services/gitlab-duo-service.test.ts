@@ -115,6 +115,74 @@ describe("GitLabAgentService multi-step chat", () => {
     expect(secondCycleOptions.toolExchanges[0].toolName).toBe("list_issues");
   });
 
+  test("forwards OpenAI Responses replay state between tool turns", async () => {
+    const { service } = createAgent(() => ({ content: [{ type: "text", text: "[]" }] }));
+    const openAiOutputItems = [
+      { type: "reasoning", id: "rs_1", encrypted_content: "enc" },
+      { type: "function_call", id: "fc_1", call_id: "call_1", name: "list_issues", arguments: "{}" },
+    ];
+    const responses = [
+      {
+        message: "Calling tool...",
+        toolCall: {
+          name: "list_issues",
+          args: {},
+          openAiCallId: "call_1",
+          openAiOutputItems,
+        },
+      },
+      { message: "Done." },
+    ];
+    let index = 0;
+    const { ai, cycles } = createFakeAi(() => responses[Math.min(index++, responses.length - 1)]);
+
+    const result = await service.chat(
+      "show issues",
+      "{}",
+      { ...baseConfig, aiProvider: "openai", aiModel: "gpt-6.2-sol" },
+      ai,
+    );
+
+    expect(result.message).toBe("Done.");
+    const secondCycleOptions = cycles[1][5];
+    expect(secondCycleOptions.toolExchanges[0].openAiCallId).toBe("call_1");
+    expect(secondCycleOptions.toolExchanges[0].openAiOutputItems).toEqual(openAiOutputItems);
+  });
+
+  test("forwards Claude thinking blocks between tool turns", async () => {
+    const { service } = createAgent(() => ({ content: [{ type: "text", text: "[]" }] }));
+    const claudeContent = [
+      { type: "thinking", thinking: "", signature: "sig-1" },
+      { type: "tool_use", id: "toolu_1", name: "list_issues", input: {} },
+    ];
+    const responses = [
+      {
+        message: "Calling tool...",
+        toolCall: {
+          name: "list_issues",
+          args: {},
+          claudeToolUseId: "toolu_1",
+          claudeContent,
+        },
+      },
+      { message: "Done." },
+    ];
+    let index = 0;
+    const { ai, cycles } = createFakeAi(() => responses[Math.min(index++, responses.length - 1)]);
+
+    const result = await service.chat(
+      "show issues",
+      "{}",
+      { ...baseConfig, aiProvider: "claude", aiModel: "claude-sonnet-5-6" },
+      ai,
+    );
+
+    expect(result.message).toBe("Done.");
+    const secondCycleOptions = cycles[1][5];
+    expect(secondCycleOptions.toolExchanges[0].claudeToolUseId).toBe("toolu_1");
+    expect(secondCycleOptions.toolExchanges[0].claudeContent).toEqual(claudeContent);
+  });
+
   test("stops at MAX_AGENT_STEPS and requests a final answer without tools", async () => {
     const { service, calls } = createAgent(() => ({ content: [{ type: "text", text: "ok" }] }));
     const { ai, cycles } = createFakeAi((args) => {

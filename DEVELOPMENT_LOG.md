@@ -2,6 +2,29 @@
 
 This document tracks the features and fixes implemented in the GitCanopy codebase.
 
+## [2026-12-29] - OpenAI & Claude Provider Audit (post-v1.4.2)
+
+### Findings
+
+- **Retired defaults were still wired in:** Settings and `AiService` defaulted to OpenAI `gpt-4o` and Claude `claude-3-5-sonnet-latest`; OpenAI's old select options were `gpt-4o`, `gpt-4o-mini`, and `o1-preview`. GPT-4o is deprecated (shutdown Jan 14, 2027), o1-preview is shut down, and the Claude 3.5 family was retired on Anthropic's API in 2026.
+- **OpenAI request path was outdated:** code used Chat Completions (`/v1/chat/completions`). Current OpenAI docs recommend the Responses API and note that starting with GPT-5.4, Chat Completions does not support tool calling with reasoning effort other than `none`. Current GPT-6 models are documented through Responses.
+- **Claude API details were stale:** requests still sent `anthropic-version: 2023-06-01` (Anthropic now recommends `2026-10-21`), and the agent loop rebuilt assistant tool turns without the `thinking` blocks that adaptive-thinking models now require when returning `tool_result` blocks.
+- **Model errors were only actionable for Gemini:** 404/model errors from OpenAI and Claude had no Settings hint.
+
+### Changes
+
+- **Shared model catalogs (`src/shared/ai-models.ts`):** added `DEFAULT_OPENAI_MODEL = "gpt-6.2-sol"`, `DEFAULT_CLAUDE_MODEL = "claude-sonnet-5-6"`, current option lists, retired-model lists, and `migrate*Model`/`defaultModelForProvider`/`migrateModelForProvider` helpers alongside Gemini.
+- **Settings migration:** `validateSettings` and `SettingsService.getSettings` migrate retired OpenAI and Claude IDs to their provider defaults, while preserving current and custom IDs. Default settings now include all three provider defaults.
+- **Settings UI:** OpenAI and Claude now use the same input + datalist pattern as Gemini, showing current models and accepting custom IDs.
+- **OpenAI Responses API:** one-shot requests post to `/v1/responses` with `store: false`; JSON features send `text.format`. Agent cycles post `instructions`, input items, function tools (`strict: false`), `parallel_tool_calls: false`, and `include: ["reasoning.encrypted_content"]`. Output text is read from `output` message items, tool calls from `function_call` items, and the raw reasoning + function_call items are returned in `toolCall.openAiOutputItems`/`openAiCallId`, forwarded through `GitLabAgentService`, and replayed before each `function_call_output` so stateless multi-step reasoning works.
+- **Claude Messages API:** updated `anthropic-version` to `2026-10-21`; agent cycles set `tool_choice` with `disable_parallel_tool_use`, return `claudeContent`/`claudeToolUseId`, and replay the whole assistant content unchanged (thinking + tool_use) with each `tool_result`. Raised `max_tokens` defaults (4096 one-shot, 8192 JSON/agent) to leave room for adaptive thinking.
+- **Provider defaults and errors:** `normalizeModel` is provider-aware and trims/migrates IDs; OpenAI/Claude no longer fall back to stale literals. 404 and model-related 400 errors for all providers point to Settings → AI Assistant with the recommended default.
+
+### Testing
+
+- Extended `ai-service.test.ts` for Responses API request shape, `store: false`, encrypted reasoning include, reasoning/function_call replay, malformed tool arguments, final no-tools turn, Responses output_text extraction, JSON mode, Claude thinking-block/tool_result replay and API version, model-not-found hints, and per-provider defaults; extended `gitlab-duo-service.test.ts` to verify OpenAI and Claude replay state survives the agent loop; extended `settings-validation.test.ts` for retired-model migration and custom IDs.
+- Suite now has **80 tests / 373 `expect()` calls**. Requests and responses were verified against current OpenAI and Anthropic documentation and exercised with mocked HTTP responses; no OpenAI or Anthropic API keys were configured in this environment, so those providers were not live-called.
+
 ## [2026-12-29] - MCP Refresh UX & Connection State
 
 ### Fixes

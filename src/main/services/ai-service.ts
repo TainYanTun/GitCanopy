@@ -2,7 +2,10 @@ import fetch from 'node-fetch';
 import { logError } from './logger-service';
 import { LRUCache } from 'lru-cache';
 import { ChatMessage } from '../../shared/types';
-import { DEFAULT_GEMINI_MODEL } from '../../shared/ai-models';
+import {
+  defaultModelForProvider,
+  migrateModelForProvider,
+} from '../../shared/ai-models';
 
 export type AiProvider = 'gemini' | 'openai' | 'claude';
 
@@ -12,6 +15,14 @@ export interface AgentToolExchange {
   result: any;
   /** Gemini 3+ requires the model's thought signature to be replayed with the tool call. */
   thoughtSignature?: string;
+  /** OpenAI Responses items (reasoning + function_call) from the turn that issued this call. */
+  openAiOutputItems?: any[];
+  /** OpenAI Responses call_id used to correlate the function_call_output. */
+  openAiCallId?: string;
+  /** Claude response blocks (thinking + tool_use) from the turn that issued this call. */
+  claudeContent?: any[];
+  /** Claude tool_use id used to correlate the tool_result. */
+  claudeToolUseId?: string;
 }
 
 export interface AgentCycleOptions {
@@ -179,17 +190,20 @@ export class AiService {
     }
   }
 
-  private normalizeModel(model?: string): string {
-    // Honor the model selected in Settings; fall back to the default when unset.
-    return model && model.trim() ? model.trim() : DEFAULT_GEMINI_MODEL;
+  private normalizeModel(model?: string, provider: AiProvider = 'gemini'): string {
+    // Honor the model selected in Settings, transparently migrate retired IDs,
+    // and fall back to the provider-specific default when unset.
+    return migrateModelForProvider(provider, model || '');
   }
 
   /** Builds a consistent, actionable provider error message. */
   private formatHttpError(provider: AiProvider, status: number, detail: string): string {
     const label = this.providerLabel(provider);
     let message = `${label} Error (${status}): ${detail}`;
-    if (provider === 'gemini' && status === 404 && !/settings/i.test(detail)) {
-      message += ` Hint: choose a current Gemini model in Settings → AI Assistant (recommended: ${DEFAULT_GEMINI_MODEL}).`;
+    const looksLikeModelIssue =
+      status === 404 || (status === 400 && /model/i.test(detail));
+    if (looksLikeModelIssue && !/settings/i.test(detail)) {
+      message += ` Hint: choose a current ${label} model in Settings → AI Assistant (recommended: ${defaultModelForProvider(provider)}).`;
     }
     return message;
   }
@@ -240,14 +254,23 @@ export class AiService {
   }
 
   private extractOpenAiText(data: any): string {
-    const content = data?.choices?.[0]?.message?.content;
-    if (typeof content === 'string') return content.trim();
-    if (Array.isArray(content)) {
-      return content
-        .map((part: any) => (typeof part === 'string' ? part : part?.text || ''))
-        .join('')
-        .trim();
+    // Responses API output: message items containing output_text parts.
+    const output: any[] = Array.isArray(data?.output) ? data.output : [];
+    const texts: string[] = [];
+    for (const item of output) {
+      if (item?.type !== 'message' || !Array.isArray(item.content)) continue;
+      for (const part of item.content) {
+        if (
+          part &&
+          (part.type === 'output_text' || part.type === 'text') &&
+          typeof part.text === 'string'
+        ) {
+          texts.push(part.text);
+        }
+      }
     }
+    if (texts.length > 0) return texts.join('\n').trim();
+    if (typeof data?.output_text === 'string') return data.output_text.trim();
     return '';
   }
 
@@ -266,9 +289,17 @@ export class AiService {
       provider === 'gemini'
         ? data?.promptFeedback?.blockReason || data?.candidates?.[0]?.finishReason
         : provider === 'openai'
-          ? data?.choices?.[0]?.finish_reason
+          ? data?.incomplete_details?.reason ||
+            (data?.status && data.status !== 'completed' ? data.status : undefined)
           : data?.stop_reason;
-    const normalReasons = new Set(['STOP', 'stop', 'end_turn', 'tool_use', 'function_call']);
+    const normalReasons = new Set([
+      'STOP',
+      'stop',
+      'end_turn',
+      'tool_use',
+      'function_call',
+      'completed',
+    ]);
     if (reason && !normalReasons.has(reason)) {
       return `${label} returned no text (reason: ${reason}).`;
     }
@@ -291,7 +322,7 @@ export class AiService {
     let response: any;
 
     if (provider === 'gemini') {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${this.normalizeModel(model)}:generateContent?key=${apiKey}`;
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${this.normalizeModel(model, 'gemini')}:generateContent?key=${apiKey}`;
       const body: any = { contents: [{ parts: [{ text: prompt }] }] };
       if (options.geminiGenerationConfig) {
         body.generationConfig = options.geminiGenerationConfig;
@@ -305,12 +336,18 @@ export class AiService {
         options.signal,
       );
     } else if (provider === 'openai') {
-      const body: any = { model: model || 'gpt-4o', messages: [{ role: 'user', content: prompt }] };
+      // Current OpenAI models are served through the Responses API, which also
+      // supports tool calling for reasoning models where Chat Completions does not.
+      const body: any = {
+        model: this.normalizeModel(model, 'openai'),
+        input: prompt,
+        store: false,
+      };
       if (options.openAiResponseFormat) {
-        body.response_format = options.openAiResponseFormat;
+        body.text = { format: options.openAiResponseFormat };
       }
       response = await this.fetchWithRetry(
-        'https://api.openai.com/v1/chat/completions',
+        'https://api.openai.com/v1/responses',
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
@@ -329,11 +366,11 @@ export class AiService {
           headers: {
             'Content-Type': 'application/json',
             'x-api-key': apiKey,
-            'anthropic-version': '2023-06-01',
+            'anthropic-version': '2026-10-21',
           },
           body: JSON.stringify({
-            model: model || 'claude-3-5-sonnet-latest',
-            max_tokens: options.claudeMaxTokens ?? 2048,
+            model: this.normalizeModel(model, 'claude'),
+            max_tokens: options.claudeMaxTokens ?? 4096,
             messages: [{ role: 'user', content: prompt }],
           }),
         },
@@ -403,7 +440,7 @@ ${cleanDiff}
     const content = await this.generateText(prompt, apiKey, provider, model, {
       geminiGenerationConfig: { responseMimeType: "application/json" },
       openAiResponseFormat: { type: "json_object" },
-      claudeMaxTokens: 4096,
+      claudeMaxTokens: 8192,
     });
     return this.extractJson(content);
   }
@@ -485,7 +522,7 @@ ${cleanDiff}
     const content = await this.generateText(prompt, apiKey, provider, model, {
       geminiGenerationConfig: { responseMimeType: "application/json" },
       openAiResponseFormat: { type: "json_object" },
-      claudeMaxTokens: 4096,
+      claudeMaxTokens: 8192,
     });
     return this.extractJson(content);
   }
@@ -513,11 +550,11 @@ ${this.filterDiff(diff)}
 `;
 
     if (provider === 'gemini') {
-      return this.generateWithGemini(prompt, apiKey, this.normalizeModel(model));
+      return this.generateWithGemini(prompt, apiKey, this.normalizeModel(model, 'gemini'));
     } else if (provider === 'openai') {
-      return this.generateWithOpenAI(prompt, apiKey, model || 'gpt-4o');
+      return this.generateWithOpenAI(prompt, apiKey, this.normalizeModel(model, 'openai'));
     } else if (provider === 'claude') {
-      return this.generateWithClaude(prompt, apiKey, model || 'claude-3-5-sonnet-latest');
+      return this.generateWithClaude(prompt, apiKey, this.normalizeModel(model, 'claude'));
     }
     throw new Error(`Provider ${provider} not supported.`);
   }
@@ -551,7 +588,7 @@ ${this.filterDiff(diff)}
   private async generateWithClaude(prompt: string, apiKey: string, model: string): Promise<GeneratedMessage> {
     try {
       const content = await this.generateText(prompt, apiKey, 'claude', model, {
-        claudeMaxTokens: 1024,
+        claudeMaxTokens: 4096,
         timeoutMs: 60000,
       });
       return this.parseJsonMessage(content);
@@ -696,7 +733,7 @@ Team Stats:
 ${JSON.stringify(stats)}
 `;
 
-    return this.generateText(prompt, apiKey, provider, model, { claudeMaxTokens: 1024 });
+    return this.generateText(prompt, apiKey, provider, model, { claudeMaxTokens: 4096 });
   }
 
   async translateNaturalLanguageToGit(
@@ -727,7 +764,7 @@ Request: "undo my last commit but keep changes"
 Response: git reset --soft HEAD~1
 `;
 
-    return this.cleanCode(await this.generateText(prompt, apiKey, provider, model, { claudeMaxTokens: 1024 }));
+    return this.cleanCode(await this.generateText(prompt, apiKey, provider, model, { claudeMaxTokens: 4096 }));
   }
 
   async runAgentCycle(
@@ -737,7 +774,18 @@ Response: git reset --soft HEAD~1
     provider: AiProvider = 'gemini',
     model?: string,
     options: AgentCycleOptions = {},
-  ): Promise<{ message: string; toolCall?: { name: string; args: any; thoughtSignature?: string } }> {
+  ): Promise<{
+    message: string;
+    toolCall?: {
+      name: string;
+      args: any;
+      thoughtSignature?: string;
+      openAiCallId?: string;
+      openAiOutputItems?: any[];
+      claudeContent?: any[];
+      claudeToolUseId?: string;
+    };
+  }> {
     const { context, history, toolExchanges = [], allowTools = true, signal } = options;
     const systemPrompt = this.buildSystemPrompt(context);
     const usableTools = allowTools ? toolDeclarations || [] : [];
@@ -829,54 +877,66 @@ Response: git reset --soft HEAD~1
     if (provider === 'openai') {
       const openAiTools = usableTools.map((declaration: any) => ({
         type: 'function',
-        function: declaration,
+        name: declaration.name,
+        description: declaration.description,
+        parameters: declaration.parameters,
+        // MCP input schemas are not guaranteed to satisfy OpenAI strict-mode rules.
+        strict: false,
       }));
 
-      const messages: any[] = [{ role: 'system', content: systemPrompt }];
+      const input: any[] = [];
       if (history) {
         history.forEach((m) => {
-          messages.push({
+          input.push({
             role: m.role === 'user' ? 'user' : 'assistant',
             content: m.content,
           });
         });
       }
-      messages.push({ role: 'user', content: userPrompt });
+      input.push({ role: 'user', content: userPrompt });
 
       toolExchanges.forEach((exchange, index) => {
-        const callId = `call_${index}_${exchange.toolName.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
-        messages.push({
-          role: 'assistant',
-          content: null,
-          tool_calls: [
-            {
-              id: callId,
-              type: 'function',
-              function: {
-                name: exchange.toolName,
-                arguments: JSON.stringify(exchange.args || {}),
-              },
-            },
-          ],
-        });
-        messages.push({
-          role: 'tool',
-          tool_call_id: callId,
-          content: this.stringifyForModel(exchange.result),
+        const callId =
+          exchange.openAiCallId ||
+          `call_${index}_${exchange.toolName.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+
+        if (exchange.openAiOutputItems && exchange.openAiOutputItems.length > 0) {
+          // Replay the original reasoning + function_call items so stateless
+          // reasoning models keep their context across tool steps.
+          input.push(...exchange.openAiOutputItems);
+        } else {
+          input.push({
+            type: 'function_call',
+            call_id: callId,
+            name: exchange.toolName,
+            arguments: JSON.stringify(exchange.args || {}),
+          });
+        }
+
+        input.push({
+          type: 'function_call_output',
+          call_id: callId,
+          output: this.stringifyForModel(exchange.result),
         });
       });
 
       const body: any = {
-        model: model || 'gpt-4o',
-        messages,
+        model: this.normalizeModel(model, 'openai'),
+        instructions: systemPrompt,
+        input,
+        // Source diffs are sensitive; keep responses stateless, while still
+        // requesting encrypted reasoning so multi-step tool calls can replay it.
+        store: false,
+        include: ['reasoning.encrypted_content'],
       };
       if (openAiTools.length > 0) {
         body.tools = openAiTools;
         body.tool_choice = 'auto';
+        body.parallel_tool_calls = false;
       }
 
       const response = await this.fetchWithRetry(
-        'https://api.openai.com/v1/chat/completions',
+        'https://api.openai.com/v1/responses',
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
@@ -893,19 +953,27 @@ Response: git reset --soft HEAD~1
         throw new Error(this.formatHttpError('openai', response.status, detail));
       }
       const data = await this.parseProviderJson(response, 'openai');
-      const message = data.choices?.[0]?.message;
+      const outputItems: any[] = Array.isArray(data?.output) ? data.output : [];
+      const functionCall = outputItems.find((item: any) => item?.type === 'function_call');
 
-      if (message?.tool_calls?.length) {
-        const tc = message.tool_calls[0].function;
+      if (functionCall) {
         let parsedArgs: any = {};
         try {
-          parsedArgs = tc.arguments ? JSON.parse(tc.arguments) : {};
+          parsedArgs = functionCall.arguments ? JSON.parse(functionCall.arguments) : {};
         } catch {
           parsedArgs = {};
         }
+        const replayItems = outputItems.filter(
+          (item: any) => item?.type !== 'function_call' || item === functionCall,
+        );
         return {
           message: "Calling tool...",
-          toolCall: { name: tc.name, args: parsedArgs },
+          toolCall: {
+            name: functionCall.name,
+            args: parsedArgs,
+            ...(functionCall.call_id ? { openAiCallId: functionCall.call_id } : {}),
+            ...(replayItems.length > 0 ? { openAiOutputItems: replayItems } : {}),
+          },
         };
       }
       const openAiText = this.extractOpenAiText(data);
@@ -932,17 +1000,24 @@ Response: git reset --soft HEAD~1
       messages.push({ role: 'user', content: userPrompt });
 
       toolExchanges.forEach((exchange, index) => {
-        const toolUseId = `toolu_${index}_${exchange.toolName.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+        const toolUseId =
+          exchange.claudeToolUseId ||
+          `toolu_${index}_${exchange.toolName.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+        // Current Claude models think adaptively; when returning tool results the
+        // assistant turn must be replayed whole, including thinking blocks.
         messages.push({
           role: 'assistant',
-          content: [
-            {
-              type: 'tool_use',
-              id: toolUseId,
-              name: exchange.toolName,
-              input: exchange.args || {},
-            },
-          ],
+          content:
+            exchange.claudeContent && exchange.claudeContent.length > 0
+              ? exchange.claudeContent
+              : [
+                  {
+                    type: 'tool_use',
+                    id: toolUseId,
+                    name: exchange.toolName,
+                    input: exchange.args || {},
+                  },
+                ],
         });
         messages.push({
           role: 'user',
@@ -957,13 +1032,14 @@ Response: git reset --soft HEAD~1
       });
 
       const body: any = {
-        model: model || 'claude-3-5-sonnet-latest',
-        max_tokens: 2048,
+        model: this.normalizeModel(model, 'claude'),
+        max_tokens: 8192,
         system: systemPrompt,
         messages,
       };
       if (claudeTools.length > 0) {
         body.tools = claudeTools;
+        body.tool_choice = { type: 'auto', disable_parallel_tool_use: true };
       }
 
       const response = await this.fetchWithRetry(
@@ -973,7 +1049,7 @@ Response: git reset --soft HEAD~1
           headers: {
             'Content-Type': 'application/json',
             'x-api-key': apiKey,
-            'anthropic-version': '2023-06-01',
+            'anthropic-version': '2026-10-21',
           },
           body: JSON.stringify(body),
         },
@@ -993,7 +1069,12 @@ Response: git reset --soft HEAD~1
       if (toolUse) {
         return {
           message: "Calling tool...",
-          toolCall: { name: toolUse.name, args: toolUse.input || {} },
+          toolCall: {
+            name: toolUse.name,
+            args: toolUse.input || {},
+            ...(toolUse.id ? { claudeToolUseId: toolUse.id } : {}),
+            ...(blocks.length > 0 ? { claudeContent: blocks } : {}),
+          },
         };
       }
       const claudeText = this.extractClaudeText(data);
@@ -1069,6 +1150,6 @@ Analyze this error and provide:
 Keep it concise and helpful. Use markdown.
 `;
 
-    return this.generateText(prompt, apiKey, provider, model, { claudeMaxTokens: 1024 });
+    return this.generateText(prompt, apiKey, provider, model, { claudeMaxTokens: 4096 });
   }
 }

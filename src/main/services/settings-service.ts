@@ -5,7 +5,14 @@ import { AppSettings } from '../../shared/types';
 import { getAppDataPath, safeJsonParse } from '../utils';
 import { logError } from './logger-service';
 import { validateSettings } from './settings-validation';
-import { DEFAULT_GEMINI_MODEL, migrateGeminiModel } from '../../shared/ai-models';
+import {
+  DEFAULT_CLAUDE_MODEL,
+  DEFAULT_GEMINI_MODEL,
+  DEFAULT_OPENAI_MODEL,
+  migrateClaudeModel,
+  migrateGeminiModel,
+  migrateOpenAiModel,
+} from '../../shared/ai-models';
 
 export class SettingsService {
   private settingsPath: string;
@@ -13,6 +20,8 @@ export class SettingsService {
     theme: 'system',
     recentRepositories: [],
     geminiModel: DEFAULT_GEMINI_MODEL,
+    openaiModel: DEFAULT_OPENAI_MODEL,
+    claudeModel: DEFAULT_CLAUDE_MODEL,
   };
 
   constructor() {
@@ -32,9 +41,15 @@ export class SettingsService {
       // Merge with defaults to ensure all properties exist
       const mergedSettings = { ...this.defaultSettings, ...settings };
 
-      // Migrate retired Gemini models saved by older versions
+      // Migrate retired provider models saved by older versions
       if (mergedSettings.geminiModel) {
         mergedSettings.geminiModel = migrateGeminiModel(mergedSettings.geminiModel);
+      }
+      if (mergedSettings.openaiModel) {
+        mergedSettings.openaiModel = migrateOpenAiModel(mergedSettings.openaiModel);
+      }
+      if (mergedSettings.claudeModel) {
+        mergedSettings.claudeModel = migrateClaudeModel(mergedSettings.claudeModel);
       }
 
       // Decrypt tokens if they exist and are encrypted

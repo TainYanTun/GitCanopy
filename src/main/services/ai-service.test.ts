@@ -1,6 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { AiService, FetchLike } from "./ai-service";
-import { DEFAULT_GEMINI_MODEL } from "../../shared/ai-models";
+import {
+  DEFAULT_CLAUDE_MODEL,
+  DEFAULT_GEMINI_MODEL,
+  DEFAULT_OPENAI_MODEL,
+} from "../../shared/ai-models";
 
 function jsonResponse(body: any, status = 200) {
   return {
@@ -24,14 +28,22 @@ const declarations = [
 ];
 
 describe("AiService model selection", () => {
-  test("honors the configured Gemini model instead of downgrading it", () => {
+  test("honors configured models, migrates retired IDs, and defaults per provider", () => {
     const service = new AiService();
     const normalize = (service as any).normalizeModel.bind(service);
-    expect(normalize("gemini-3.5-flash-lite")).toBe("gemini-3.5-flash-lite");
-    expect(normalize("gemini-3.5-flash")).toBe("gemini-3.5-flash");
-    expect(normalize("gemini-3-flash-preview")).toBe("gemini-3-flash-preview");
-    expect(normalize(undefined)).toBe(DEFAULT_GEMINI_MODEL);
-    expect(normalize("   ")).toBe(DEFAULT_GEMINI_MODEL);
+    expect(normalize("gemini-3.5-flash-lite", "gemini")).toBe("gemini-3.5-flash-lite");
+    expect(normalize("gemini-3.5-flash", "gemini")).toBe("gemini-3.5-flash");
+    expect(normalize("gemini-3-flash-preview", "gemini")).toBe("gemini-3-flash-preview");
+    expect(normalize(undefined, "gemini")).toBe(DEFAULT_GEMINI_MODEL);
+    expect(normalize("   ", "gemini")).toBe(DEFAULT_GEMINI_MODEL);
+
+    expect(normalize(undefined, "openai")).toBe(DEFAULT_OPENAI_MODEL);
+    expect(normalize("gpt-4o", "openai")).toBe(DEFAULT_OPENAI_MODEL);
+    expect(normalize("  gpt-6-luna  ", "openai")).toBe("gpt-6-luna");
+
+    expect(normalize(undefined, "claude")).toBe(DEFAULT_CLAUDE_MODEL);
+    expect(normalize("claude-3-5-sonnet-latest", "claude")).toBe(DEFAULT_CLAUDE_MODEL);
+    expect(normalize("  claude-haiku-5-5  ", "claude")).toBe("claude-haiku-5-5");
   });
 });
 
@@ -59,12 +71,12 @@ describe("AiService.runAgentCycle", () => {
       declarations,
       "gemini-key",
       "gemini",
-      "gemini-3-flash",
+      "gemini-3.6-flash",
       { context: JSON.stringify({ gitlabProjectId: "42" }), history: [{ role: "user", content: "earlier", timestamp: 1 }] },
     );
 
     expect(result.toolCall).toEqual({ name: "list_issues", args: { project_id: "42" } });
-    expect(calls[0].url).toContain("/models/gemini-3-flash:generateContent");
+    expect(calls[0].url).toContain("/models/gemini-3.6-flash:generateContent");
     expect(calls[0].url).toContain("key=gemini-key");
     const body = JSON.parse(calls[0].init.body);
     expect(body.tools[0].functionDeclarations).toHaveLength(1);
@@ -179,20 +191,29 @@ describe("AiService.runAgentCycle", () => {
     expect(capturedBody.tools).toBeUndefined();
   });
 
-  test("OpenAI: sends declarations as function tools and parses tool calls", async () => {
-    let capturedBody: any;
-    let capturedUrl = "";
+  test("OpenAI: uses Responses API, sends function tools, and replays reasoning state", async () => {
+    const calls: Array<{ url: string; init: any }> = [];
+    const firstOutput = [
+      { type: "reasoning", id: "rs_1", summary: [], encrypted_content: "enc-1" },
+      {
+        type: "function_call",
+        id: "fc_1",
+        call_id: "call_abc",
+        name: "list_issues",
+        arguments: '{"project_id":"42"}',
+      },
+    ];
+    let callCount = 0;
     const fetchMock: FetchLike = async (url, init) => {
-      capturedUrl = url;
-      capturedBody = JSON.parse(init.body);
+      calls.push({ url, init });
+      callCount += 1;
+      if (callCount === 1) return jsonResponse({ output: firstOutput });
       return jsonResponse({
-        choices: [
+        output: [
           {
-            message: {
-              tool_calls: [
-                { function: { name: "list_issues", arguments: '{"project_id":"42"}' } },
-              ],
-            },
+            type: "message",
+            role: "assistant",
+            content: [{ type: "output_text", text: "There are no issues." }],
           },
         ],
       });
@@ -204,60 +225,157 @@ describe("AiService.runAgentCycle", () => {
       declarations,
       "openai-key",
       "openai",
-      "gpt-4o",
-      {
-        toolExchanges: [{ toolName: "list_issues", args: { project_id: "42" }, result: { items: [] } }],
-      },
+      "gpt-6-luna",
+      { context: JSON.stringify({ gitlabProjectId: "42" }) },
     );
 
-    expect(capturedUrl).toBe("https://api.openai.com/v1/chat/completions");
-    expect(capturedBody.model).toBe("gpt-4o");
-    expect(capturedBody.tools[0]).toEqual({
-      type: "function",
-      function: declarations[0],
+    expect(result.toolCall).toEqual({
+      name: "list_issues",
+      args: { project_id: "42" },
+      openAiCallId: "call_abc",
+      openAiOutputItems: firstOutput,
     });
-    expect(capturedBody.messages.some((m: any) => m.role === "tool")).toBe(true);
-    expect(capturedBody.messages.some((m: any) => m.role === "assistant" && m.tool_calls)).toBe(true);
-    expect(result.toolCall).toEqual({ name: "list_issues", args: { project_id: "42" } });
+    expect(calls[0].url).toBe("https://api.openai.com/v1/responses");
+    expect(calls[0].init.headers.Authorization).toBe("Bearer openai-key");
+    const body = JSON.parse(calls[0].init.body);
+    expect(body.model).toBe("gpt-6-luna");
+    expect(body.store).toBe(false);
+    expect(body.include).toEqual(["reasoning.encrypted_content"]);
+    expect(body.instructions).toContain('GitLab Project ID: "42"');
+    expect(body.parallel_tool_calls).toBe(false);
+    expect(body.tools[0]).toEqual({
+      type: "function",
+      name: "list_issues",
+      description: "List issues",
+      parameters: declarations[0].parameters,
+      strict: false,
+    });
+
+    const second = await service.runAgentCycle(
+      "show issues",
+      declarations,
+      "openai-key",
+      "openai",
+      "gpt-6-luna",
+      {
+        toolExchanges: [
+          {
+            toolName: "list_issues",
+            args: result.toolCall!.args,
+            result: { items: [] },
+            openAiCallId: result.toolCall!.openAiCallId,
+            openAiOutputItems: result.toolCall!.openAiOutputItems,
+          },
+        ],
+      },
+    );
+    expect(second.message).toBe("There are no issues.");
+    const secondBody = JSON.parse(calls[1].init.body);
+    expect(secondBody.input).toEqual([
+      { role: "user", content: "show issues" },
+      firstOutput[0],
+      firstOutput[1],
+      { type: "function_call_output", call_id: "call_abc", output: '{"items":[]}' },
+    ]);
   });
 
   test("OpenAI: malformed tool arguments do not crash", async () => {
-    const fetchMock: FetchLike = async () =>
-      jsonResponse({
-        choices: [
-          { message: { tool_calls: [{ function: { name: "list_issues", arguments: "{bad" } }] } },
-        ],
-      });
-    const service = new AiService(fetchMock);
-    const result = await service.runAgentCycle("show issues", declarations, "key", "openai");
-    expect(result.toolCall).toEqual({ name: "list_issues", args: {} });
-  });
-
-  test("Claude: supports tool_use and tool_result turns", async () => {
     let capturedBody: any;
-    let callCount = 0;
     const fetchMock: FetchLike = async (_url, init) => {
       capturedBody = JSON.parse(init.body);
+      return jsonResponse({
+        output: [
+          {
+            type: "function_call",
+            call_id: "call_1",
+            name: "list_issues",
+            arguments: "{bad",
+          },
+        ],
+      });
+    };
+    const service = new AiService(fetchMock);
+    const result = await service.runAgentCycle("show issues", declarations, "key", "openai");
+    expect(result.toolCall).toEqual({
+      name: "list_issues",
+      args: {},
+      openAiCallId: "call_1",
+      openAiOutputItems: [
+        { type: "function_call", call_id: "call_1", name: "list_issues", arguments: "{bad" },
+      ],
+    });
+    expect(capturedBody.model).toBe(DEFAULT_OPENAI_MODEL);
+  });
+
+  test("OpenAI: omits tools on the final turn", async () => {
+    let capturedBody: any;
+    const fetchMock: FetchLike = async (_url, init) => {
+      capturedBody = JSON.parse(init.body);
+      return jsonResponse({
+        output: [{ type: "message", content: [{ type: "output_text", text: "Final answer" }] }],
+      });
+    };
+    const service = new AiService(fetchMock);
+    const result = await service.runAgentCycle("show issues", declarations, "key", "openai", undefined, {
+      allowTools: false,
+    });
+    expect(result.message).toBe("Final answer");
+    expect(capturedBody.tools).toBeUndefined();
+  });
+
+  test("Claude: replays thinking blocks and tool_use ids with tool_result turns", async () => {
+    let capturedBody: any;
+    let capturedInit: any;
+    let callCount = 0;
+    const firstContent = [
+      { type: "thinking", thinking: "", signature: "sig-claude-1" },
+      { type: "tool_use", id: "toolu_1", name: "list_issues", input: { project_id: "42" } },
+    ];
+    const fetchMock: FetchLike = async (_url, init) => {
+      capturedBody = JSON.parse(init.body);
+      capturedInit = init;
       callCount += 1;
       if (callCount === 1) {
-        return jsonResponse({
-          content: [{ type: "tool_use", id: "toolu_1", name: "list_issues", input: { project_id: "42" } }],
-        });
+        return jsonResponse({ content: firstContent });
       }
       return jsonResponse({ content: [{ type: "text", text: "Done" }] });
     };
     const service = new AiService(fetchMock);
 
-    const first = await service.runAgentCycle("show issues", declarations, "key", "claude", "claude-3-5-sonnet-latest");
-    expect(first.toolCall).toEqual({ name: "list_issues", args: { project_id: "42" } });
+    const first = await service.runAgentCycle("show issues", declarations, "key", "claude", "claude-sonnet-5-6");
+    expect(first.toolCall).toEqual({
+      name: "list_issues",
+      args: { project_id: "42" },
+      claudeToolUseId: "toolu_1",
+      claudeContent: firstContent,
+    });
+    expect(capturedBody.model).toBe("claude-sonnet-5-6");
+    expect(capturedBody.max_tokens).toBe(8192);
+    expect(capturedInit.headers["anthropic-version"]).toBe("2026-10-21");
+    expect(capturedBody.tool_choice).toEqual({ type: "auto", disable_parallel_tool_use: true });
     expect(capturedBody.tools[0].input_schema).toEqual(declarations[0].parameters);
 
-    const second = await service.runAgentCycle("show issues", declarations, "key", "claude", "claude-3-5-sonnet-latest", {
-      toolExchanges: [{ toolName: "list_issues", args: { project_id: "42" }, result: { items: [] } }],
+    const second = await service.runAgentCycle("show issues", declarations, "key", "claude", undefined, {
+      toolExchanges: [
+        {
+          toolName: "list_issues",
+          args: first.toolCall!.args,
+          result: { items: [] },
+          claudeToolUseId: first.toolCall!.claudeToolUseId,
+          claudeContent: first.toolCall!.claudeContent,
+        },
+      ],
     });
     expect(second.message).toBe("Done");
-    expect(capturedBody.messages.some((m: any) => Array.isArray(m.content) && m.content[0].type === "tool_use")).toBe(true);
-    expect(capturedBody.messages.some((m: any) => Array.isArray(m.content) && m.content[0].type === "tool_result")).toBe(true);
+    expect(capturedBody.model).toBe(DEFAULT_CLAUDE_MODEL);
+    expect(capturedBody.messages).toEqual([
+      { role: "user", content: "show issues" },
+      { role: "assistant", content: firstContent },
+      {
+        role: "user",
+        content: [{ type: "tool_result", tool_use_id: "toolu_1", content: '{"items":[]}' }],
+      },
+    ]);
   });
 
   test("agent cycle surfaces blocked/empty and malformed responses", async () => {
@@ -268,9 +386,16 @@ describe("AiService.runAgentCycle", () => {
       /Gemini returned no text \(reason: SAFETY\)/,
     );
 
-    const empty = new AiService(async () => jsonResponse({ choices: [] }));
+    const empty = new AiService(async () => jsonResponse({ output: [], status: "completed" }));
     await expect(empty.runAgentCycle("hi", declarations, "key", "openai")).rejects.toThrow(
       /OpenAI returned an empty response/,
+    );
+
+    const incomplete = new AiService(async () =>
+      jsonResponse({ output: [], status: "incomplete", incomplete_details: { reason: "max_output_tokens" } }),
+    );
+    await expect(incomplete.runAgentCycle("hi", declarations, "key", "openai")).rejects.toThrow(
+      /OpenAI returned no text \(reason: max_output_tokens\)/,
     );
 
     const malformed = new AiService(async () => ({
@@ -417,15 +542,23 @@ describe("AiService one-shot text requests", () => {
       /Gemini returned an empty response/,
     );
 
-    const openAiEmpty = new AiService(async () => jsonResponse({ choices: [] }));
+    const openAiEmpty = new AiService(async () => jsonResponse({ output: [], status: "completed" }));
     await expect(openAiEmpty.explainDiff(sampleDiff, "key", "openai")).rejects.toThrow(
       /OpenAI returned an empty response/,
     );
   });
 
-  test("explainDiff supports OpenAI string and Claude text blocks", async () => {
+  test("explainDiff supports OpenAI Responses text and Claude text blocks", async () => {
     const openAi = new AiService(async () =>
-      jsonResponse({ choices: [{ message: { content: "OpenAI explanation" } }] }),
+      jsonResponse({
+        output: [
+          {
+            type: "message",
+            role: "assistant",
+            content: [{ type: "output_text", text: "OpenAI explanation" }],
+          },
+        ],
+      }),
     );
     expect(await openAi.explainDiff(sampleDiff, "key", "openai")).toBe("OpenAI explanation");
 
@@ -476,6 +609,63 @@ describe("AiService one-shot text requests", () => {
     );
     await expect(failing.reviewCode(sampleDiff, "key", "gemini", "missing-model")).rejects.toThrow(
       /Settings → AI Assistant/,
+    );
+  });
+
+  test("reviewCode uses Responses JSON mode and current provider defaults", async () => {
+    const openAiCalls: Array<{ url: string; init: any }> = [];
+    const openAi = new AiService(async (url, init) => {
+      openAiCalls.push({ url, init });
+      return jsonResponse({
+        output: [
+          {
+            type: "message",
+            content: [
+              {
+                type: "output_text",
+                text: JSON.stringify({ score: 88, summary: "Good", issues: [] }),
+              },
+            ],
+          },
+        ],
+      });
+    });
+    const openAiReview = await openAi.reviewCode(sampleDiff, "key", "openai");
+    expect(openAiReview.score).toBe(88);
+    const openAiBody = JSON.parse(openAiCalls[0].init.body);
+    expect(openAiCalls[0].url).toBe("https://api.openai.com/v1/responses");
+    expect(openAiBody.model).toBe(DEFAULT_OPENAI_MODEL);
+    expect(openAiBody.store).toBe(false);
+    expect(openAiBody.text).toEqual({ format: { type: "json_object" } });
+
+    const claudeBodies: any[] = [];
+    const claude = new AiService(async (_url, init) => {
+      claudeBodies.push(JSON.parse(init.body));
+      return jsonResponse({
+        content: [
+          { type: "text", text: JSON.stringify({ score: 91, summary: "Nice", issues: [] }) },
+        ],
+      });
+    });
+    const claudeReview = await claude.reviewCode(sampleDiff, "key", "claude");
+    expect(claudeReview.score).toBe(91);
+    expect(claudeBodies[0].model).toBe(DEFAULT_CLAUDE_MODEL);
+    expect(claudeBodies[0].max_tokens).toBe(8192);
+  });
+
+  test("model-not-found errors for OpenAI and Claude point to current Settings models", async () => {
+    const openAi = new AiService(async () =>
+      jsonResponse({ error: { message: "The model 'gpt-old' does not exist" } }, 404),
+    );
+    await expect(openAi.explainDiff(sampleDiff, "key", "openai", "gpt-old")).rejects.toThrow(
+      new RegExp(`Settings → AI Assistant \\(recommended: ${DEFAULT_OPENAI_MODEL.replace(/\./g, "\\.")}\\)`),
+    );
+
+    const claude = new AiService(async () =>
+      jsonResponse({ type: "error", error: { type: "not_found_error", message: "model: claude-old" } }, 404),
+    );
+    await expect(claude.explainDiff(sampleDiff, "key", "claude", "claude-old")).rejects.toThrow(
+      new RegExp(`Settings → AI Assistant \\(recommended: ${DEFAULT_CLAUDE_MODEL}\\)`),
     );
   });
 

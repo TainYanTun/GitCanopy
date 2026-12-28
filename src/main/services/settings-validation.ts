@@ -1,5 +1,9 @@
 import { AppSettings, WindowState } from "../../shared/types";
-import { migrateGeminiModel } from "../../shared/ai-models";
+import {
+  migrateClaudeModel,
+  migrateGeminiModel,
+  migrateOpenAiModel,
+} from "../../shared/ai-models";
 
 /**
  * Validates and normalizes persisted application settings.
@@ -73,10 +77,10 @@ export function validateSettings(settings: AppSettings): AppSettings {
     validated.geminiModel = migrateGeminiModel(settings.geminiModel);
   }
   if (settings.openaiModel && typeof settings.openaiModel === "string") {
-    validated.openaiModel = settings.openaiModel;
+    validated.openaiModel = migrateOpenAiModel(settings.openaiModel);
   }
   if (settings.claudeModel && typeof settings.claudeModel === "string") {
-    validated.claudeModel = settings.claudeModel;
+    validated.claudeModel = migrateClaudeModel(settings.claudeModel);
   }
   if (settings.openaiApiKey && typeof settings.openaiApiKey === "string") {
     validated.openaiApiKey = settings.openaiApiKey;
