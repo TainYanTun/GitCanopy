@@ -49,6 +49,59 @@ describe("McpService GitLab connection", () => {
   });
 });
 
+describe("McpService UI refresh", () => {
+  test("re-discovers tools on the live connection instead of reconnecting", async () => {
+    const service = new McpService();
+    (service as any).processes.set("gitlab", { killed: false });
+    let requests = 0;
+    addClient(service, "gitlab", async (method) => {
+      requests += 1;
+      expect(method).toBe("tools/list");
+      return {
+        tools: [{ name: "fresh_tool", inputSchema: { type: "object", properties: {} } }],
+      };
+    });
+    let reconnects = 0;
+    (service as any).connectGitLab = async () => {
+      reconnects += 1;
+    };
+    const events: any[] = [];
+    service.on("tools-updated", (tools) => events.push(tools));
+
+    await service.refreshGitLabConnection("token");
+
+    expect(requests).toBe(1);
+    expect(reconnects).toBe(0);
+    expect(((await service.getAllTools()) as any[]).map((t) => t.name)).toEqual(["fresh_tool"]);
+    expect(events).toHaveLength(1);
+  });
+
+  test("reconnects with saved credentials when the server is not running", async () => {
+    const service = new McpService();
+    let captured: any;
+    (service as any).connectGitLab = async (token: string, apiUrl?: string) => {
+      captured = { token, apiUrl };
+    };
+
+    await service.refreshGitLabConnection("saved-token", "https://gitlab.example.com/api/v4");
+
+    expect(captured).toEqual({
+      token: "saved-token",
+      apiUrl: "https://gitlab.example.com/api/v4",
+    });
+  });
+
+  test("propagates refresh errors so the UI can show a failure", async () => {
+    const service = new McpService();
+    (service as any).processes.set("gitlab", { killed: false });
+    addClient(service, "gitlab", async () => {
+      throw new Error("GitLab unreachable");
+    });
+
+    await expect(service.refreshGitLabConnection("token")).rejects.toThrow("GitLab unreachable");
+  });
+});
+
 describe("McpService tool registry", () => {
   test("refreshes tools per server and rejects cross-server name collisions", async () => {
     const service = new McpService();

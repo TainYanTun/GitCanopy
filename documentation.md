@@ -58,7 +58,7 @@ Access the Mycelia pane to engage in a context-aware dialogue.
 
 - **Agent loop limits:** At most 5 tool executions per user turn; the final turn disables tools so the model summarizes instead of looping indefinitely.
 - **Tool failures:** MCP tool errors are captured in the step trace and returned to the model as tool feedback so it can retry or explain the failure. If the model itself fails mid-turn, the last tool result is summarized (or shown raw) with a notice.
-- **Timeouts & retries:** MCP handshake/discovery requests time out after 30s; tool calls after 45s (`GITCANOPY_MCP_TIMEOUT_MS`). AI HTTP requests time out after 120s, retry on `429`/`503` with exponential backoff, and abort cleanly when the user presses Stop.
+- **Timeouts & retries:** MCP handshake/discovery requests time out after 30s; tool calls after 45s (`GITCANOPY_MCP_TIMEOUT_MS`). The MCP status panel Refresh action re-discovers tools on a live connection or reconnects GitLab with saved credentials, keeps current content visible while working, and reports failures inline. AI HTTP requests time out after 120s, retry on `429`/`503` with exponential backoff, and abort cleanly when the user presses Stop.
 - **Actionable AI errors:** One-shot AI features (AI Insight, code review, security audit, commit messages, conflict resolution, Git command translation, error analysis) check HTTP status and throw the provider's error message instead of showing placeholder text. Gemini responses join all non-thought text parts, so reasoning models are handled correctly.
 - **Missing context:** If a tool requires a GitLab project identifier and none is configured, Mycelia asks for it instead of calling the tool with incomplete arguments.
 - **Persistence safety:** Settings and chat history are validated before saving; chat history is written atomically (temp file + rename) and corrupt files fall back to an empty history rather than crashing.
@@ -76,7 +76,7 @@ bun run lint:js
 bun run build
 ```
 
-Coverage includes: settings validation (window state, credentials, model/provider), AI model selection and request retries/timeouts/cancellation, Gemini/OpenAI/Claude agent cycles and empty/malformed responses, MCP tool registry collisions, tool-call timeouts and package pinning, the bounded agent loop and step trace, direct `@tool` parsing, raw Git command flag blocking, Git ref validation, clone-name sanitization, symlink-safe path containment, commit/branch classification, and per-repository chat-history persistence (70 tests).
+Coverage includes: settings validation (window state, credentials, model/provider), AI model selection and request retries/timeouts/cancellation, Gemini/OpenAI/Claude agent cycles and empty/malformed responses, MCP tool registry collisions, tool-call timeouts, package pinning and live refresh/reconnect, the bounded agent loop and step trace, direct `@tool` parsing, raw Git command flag blocking, Git ref validation, clone-name sanitization, symlink-safe path containment, commit/branch classification, and per-repository chat-history persistence (73 tests).
 
 ## 🏗 Architecture Overview
 

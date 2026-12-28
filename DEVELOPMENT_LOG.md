@@ -2,6 +2,15 @@
 
 This document tracks the features and fixes implemented in the GitCanopy codebase.
 
+## [2026-12-29] - MCP Refresh UX & Connection State
+
+### Fixes
+
+- **Real refresh path:** Added `mcp:refresh` IPC and `McpService.refreshGitLabConnection()`/`refreshConnectedTools()`. A live connection re-runs `tools/list` to pick up added/removed tools without restarting `npx`; a disconnected GitLab server reconnects with the saved token/API URL. Errors propagate to the panel as an inline message.
+- **Non-disruptive UI state:** `McpStatusPanel` keeps the last known servers/tools visible while refreshing, shows a spinner/disabled state on Refresh, prevents duplicate clicks, and uses request sequencing so a slow response cannot overwrite a newer one. Reopening the panel refreshes silently instead of flashing skeletons.
+- **Connection correctness:** A failed MCP initialize handshake or `tools/list` discovery now disconnects the process and throws instead of leaving a half-started server listed as connected.
+- **Tests:** Added coverage for live-connection refresh, disconnected reconnect, and refresh error propagation. Suite now has **73 tests**.
+
 ## [2026-12-29] - Security Audit & Hardening (v1.4.2)
 
 ### Findings Fixed

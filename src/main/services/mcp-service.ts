@@ -125,16 +125,29 @@ export class McpService extends EventEmitter {
           MCP_HANDSHAKE_TIMEOUT_MS,
           `MCP initialize (${config.id})`,
         );
-        
+
         // Notify that initialization is complete
         client.notify('notifications/initialized', {});
       } catch (error) {
         logError("McpService", `Failed to initialize server ${config.id}: ${error}`);
+        // Do not leave a half-initialized process registered as connected.
+        if (this.processes.get(config.id) === serverProcess) {
+          this.disconnectServer(config.id);
+        }
+        throw new Error(`Failed to initialize MCP server '${config.name}'.`);
       }
 
       // 2. Initial Tool Discovery
-      await this.refreshTools(config.id);
-      
+      try {
+        await this.refreshTools(config.id);
+      } catch (error) {
+        logError("McpService", `Failed to discover tools for ${config.id}: ${error}`);
+        if (this.processes.get(config.id) === serverProcess) {
+          this.disconnectServer(config.id);
+        }
+        throw error;
+      }
+
       console.log(`[MCP] Connected to ${config.name} (${config.id})`);
     } catch (error) {
       logError("McpService", `Failed to connect to server ${config.id}: ${error}`);
@@ -144,7 +157,7 @@ export class McpService extends EventEmitter {
 
   private async refreshTools(serverId: string): Promise<void> {
     const client = this.clients.get(serverId);
-    if (!client) return;
+    if (!client) throw new Error(`MCP server '${serverId}' is not connected.`);
 
     try {
       const result: any = await withTimeout(
@@ -176,6 +189,7 @@ export class McpService extends EventEmitter {
       this.emit('tools-updated', allTools);
     } catch (error) {
       logError("McpService", `Failed to list tools for ${serverId}: ${error}`);
+      throw error;
     }
   }
 
@@ -199,6 +213,29 @@ export class McpService extends EventEmitter {
       args: ['-y', GITLAB_MCP_PACKAGE],
       env,
     });
+  }
+
+  /**
+   * Refreshes the GitLab MCP connection for the UI Refresh action. If the
+   * server process is already alive, re-runs tools/list so new/removed tools
+   * are picked up without paying the npx startup cost again. If it is not
+   * connected, reconnects with the current saved credentials.
+   */
+  async refreshGitLabConnection(token: string, apiUrl?: string): Promise<void> {
+    const process = this.processes.get('gitlab');
+    if (process && !process.killed && this.clients.has('gitlab')) {
+      await this.refreshTools('gitlab');
+      return;
+    }
+    await this.connectGitLab(token, apiUrl);
+  }
+
+  /**
+   * Re-discovers tools from every currently connected server.
+   */
+  async refreshConnectedTools(): Promise<void> {
+    const serverIds = Array.from(this.clients.keys());
+    await Promise.all(serverIds.map((serverId) => this.refreshTools(serverId)));
   }
 
   disconnectServer(serverId: string): void {

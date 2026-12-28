@@ -303,6 +303,7 @@ const gitcanopyAPI: GitCanopyAPI = {
   // MCP
   getAllMcpTools: () => ipcRenderer.invoke("mcp:get-all-tools"),
   getMcpServers: () => ipcRenderer.invoke("mcp:get-servers"),
+  refreshMcp: () => ipcRenderer.invoke("mcp:refresh"),
 };
 
 // Expose the API to the renderer process

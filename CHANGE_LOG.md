@@ -1,3 +1,11 @@
+## [Unreleased]
+
+### Fixes
+- **MCP Refresh now performs a real refresh:** The Refresh button re-runs `tools/list` on a live MCP connection or reconnects GitLab using saved credentials when the server is not running, instead of only re-reading cached state. Refresh failures are shown inline in the panel.
+- **MCP refresh UI no longer flashes skeletons:** Existing servers and tools stay visible while refreshing; the button shows a spinner and disables duplicate clicks, reopening the panel refreshes silently, and stale responses cannot overwrite newer results.
+- **Failed MCP handshakes no longer look connected:** Initialization or tool-discovery failures now disconnect the half-started process and return an error to the UI.
+- Expanded the unit suite to **73 tests**, including MCP live-refresh, reconnect, and error-propagation coverage.
+
 ## [1.4.2] - 2026-12-29
 
 ### Fixes

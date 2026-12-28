@@ -366,6 +366,12 @@ export interface McpServerStatus {
   toolCount: number;
 }
 
+export interface McpRefreshResult {
+  servers: McpServerStatus[];
+  tools: McpTool[];
+  error: string | null;
+}
+
 /** Maximum number of tool executions Mycelia may perform in a single user turn. */
 export const MAX_AGENT_STEPS = 5;
 
@@ -546,6 +552,7 @@ export interface GitCanopyAPI {
   // MCP
   getAllMcpTools: () => Promise<McpTool[]>;
   getMcpServers: () => Promise<McpServerStatus[]>;
+  refreshMcp: () => Promise<McpRefreshResult>;
 }
 
 export interface CodeReviewResult {

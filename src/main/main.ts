@@ -923,6 +923,30 @@ class GitCanopyApp {
     // MCP
     ipcMain.handle("mcp:get-all-tools", () => this.mcpService.getAllTools());
     ipcMain.handle("mcp:get-servers", () => this.mcpService.getServers());
+    ipcMain.handle("mcp:refresh", async () => {
+      const settings = await this.settingsService.getSettings();
+      let refreshError: string | null = null;
+
+      try {
+        if (settings.gitlabToken) {
+          await this.mcpService.refreshGitLabConnection(
+            settings.gitlabToken,
+            settings.gitlabApiUrl,
+          );
+        } else {
+          await this.mcpService.refreshConnectedTools();
+        }
+      } catch (error) {
+        refreshError = error instanceof Error ? error.message : String(error);
+        logError("App", `MCP refresh failed: ${refreshError}`);
+      }
+
+      const [servers, tools] = await Promise.all([
+        this.mcpService.getServers(),
+        this.mcpService.getAllTools(),
+      ]);
+      return { servers, tools, error: refreshError };
+    });
   }
 
   /**

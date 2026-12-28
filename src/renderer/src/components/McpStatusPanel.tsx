@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import { MyceliaIcon } from "./MyceliaIcon";
 import {
   CheckCircleFilled,
@@ -7,6 +7,7 @@ import {
   CloudServerOutlined,
   CloseOutlined,
   SearchOutlined,
+  ReloadOutlined,
 } from "@ant-design/icons";
 import { McpServerStatus, McpTool } from "@shared/types";
 
@@ -15,38 +16,95 @@ interface McpStatusPanelProps {
   onClose: () => void;
 }
 
+const getErrorMessage = (error: unknown): string => {
+  if (error instanceof Error) return error.message;
+  return typeof error === "string" ? error : "Unknown error";
+};
+
 export const McpStatusPanel: React.FC<McpStatusPanelProps> = ({ visible, onClose }) => {
   const [servers, setServers] = useState<McpServerStatus[]>([]);
   const [tools, setTools] = useState<McpTool[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
+  const requestSeqRef = useRef(0);
+  const appliedSeqRef = useRef(0);
 
-  const fetchData = async () => {
+  // Only accepts a response that is at least as new as the last applied one so
+  // a slow initial fetch cannot overwrite a newer refresh result.
+  const applySnapshot = (
+    seq: number,
+    serverList: McpServerStatus[],
+    toolList: McpTool[],
+  ): boolean => {
+    if (seq < appliedSeqRef.current) return false;
+    appliedSeqRef.current = seq;
+    setServers(serverList);
+    setTools(toolList);
+    return true;
+  };
+
+  const loadData = async (silent: boolean) => {
+    const seq = ++requestSeqRef.current;
+    if (!silent) setLoading(true);
+
     try {
-      setLoading(true);
       const [serverList, toolList] = await Promise.all([
         window.gitcanopyAPI.getMcpServers(),
         window.gitcanopyAPI.getAllMcpTools(),
       ]);
-      setServers(serverList);
-      setTools(toolList);
-    } catch (error) {
-      console.error("Failed to fetch MCP status:", error);
+      if (applySnapshot(seq, serverList, toolList)) setError(null);
+    } catch (err) {
+      // A newer request may have already succeeded; do not overwrite its state.
+      if (seq >= appliedSeqRef.current) {
+        setError(`Could not load MCP status: ${getErrorMessage(err)}`);
+      }
+    } finally {
+      if (!silent) setLoading(false);
+    }
+  };
+
+  const handleRefresh = async () => {
+    if (refreshing) return;
+
+    const seq = ++requestSeqRef.current;
+    setRefreshing(true);
+    setError(null);
+
+    try {
+      const result = await window.gitcanopyAPI.refreshMcp();
+      // The main process already returns a fresh snapshot; skip it only if a
+      // still-newer response has landed while this request was in flight.
+      if (applySnapshot(seq, result.servers, result.tools)) {
+        setError(result.error ? `Refresh failed: ${result.error}` : null);
+      }
+    } catch (err) {
+      setError(`Refresh failed: ${getErrorMessage(err)}`);
+      // Keep the last known-good list visible and try to sync status counts.
+      await loadData(true);
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   };
 
   useEffect(() => {
-    if (visible) {
-      fetchData();
-    }
+    if (!visible) return;
 
-    const unsubscribe = window.gitcanopyAPI.onMcpToolsUpdated(() => {
-      if (visible) fetchData();
+    // Reopening the panel refreshes silently when we already have data, so the
+    // layout does not flash back to skeletons. First open shows the skeleton.
+    void loadData(servers.length > 0 || tools.length > 0);
+
+    const unsubscribe = window.gitcanopyAPI.onMcpToolsUpdated((updatedTools) => {
+      // Show new tools immediately; server counts are synced silently after.
+      setTools(updatedTools);
+      void loadData(true);
     });
 
     return () => unsubscribe();
+    // Only re-run when the panel opens/closes; fetches intentionally read the
+    // snapshot captured at that moment.
   }, [visible]);
 
   const filteredTools = useMemo(() => {
@@ -80,14 +138,19 @@ export const McpStatusPanel: React.FC<McpStatusPanelProps> = ({ visible, onClose
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-4">
-              <button 
-                  onClick={fetchData}
-                  className="text-[10px] font-bold text-indigo-500 hover:text-indigo-400 uppercase tracking-widest transition-colors"
+          <div className="flex items-center gap-3">
+              <button
+                  type="button"
+                  onClick={handleRefresh}
+                  disabled={refreshing}
+                  aria-busy={refreshing}
+                  className="flex items-center gap-1.5 px-2.5 py-1 rounded border border-indigo-500/20 text-[10px] font-bold text-indigo-500 hover:text-indigo-400 hover:border-indigo-500/40 uppercase tracking-widest transition-colors disabled:opacity-50 disabled:cursor-wait"
               >
-                  Refresh
+                  <ReloadOutlined spin={refreshing} className="text-[10px]" />
+                  {refreshing ? "Refreshing" : "Refresh"}
               </button>
               <button 
+                  type="button"
                   onClick={onClose}
                   className="w-8 h-8 flex items-center justify-center rounded-full hover:bg-black/5 dark:hover:bg-white/5 transition-colors text-zed-muted hover:text-zed-text"
               >
@@ -95,6 +158,15 @@ export const McpStatusPanel: React.FC<McpStatusPanelProps> = ({ visible, onClose
               </button>
           </div>
         </div>
+
+        {error && (
+          <div
+            role="alert"
+            className="mx-6 mt-4 px-3 py-2 rounded border border-rose-500/20 bg-rose-500/5 text-[10px] text-rose-600 dark:text-rose-400 leading-relaxed"
+          >
+            {error}
+          </div>
+        )}
 
         <div className="flex-1 overflow-hidden flex flex-col bg-zed-surface dark:bg-zed-dark-surface">
           <div className="p-6 pb-0 space-y-6">
@@ -144,7 +216,9 @@ export const McpStatusPanel: React.FC<McpStatusPanelProps> = ({ visible, onClose
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2 opacity-60">
                   <ToolOutlined className="text-xs" />
-                  <span className="text-[11px] font-bold uppercase tracking-[0.2em]">Global Capabilities ({filteredTools.length})</span>
+                  <span className="text-[11px] font-bold uppercase tracking-[0.2em]">
+                    Global Capabilities ({filteredTools.length}{filteredTools.length !== tools.length ? ` of ${tools.length}` : ""})
+                  </span>
                 </div>
                 <div className="relative">
                   <SearchOutlined className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[10px] text-zed-muted" />
@@ -160,7 +234,7 @@ export const McpStatusPanel: React.FC<McpStatusPanelProps> = ({ visible, onClose
             </div>
           </div>
 
-          <div className="flex-1 px-6 mt-4 mb-2 overflow-y-auto custom-scrollbar">
+          <div className="flex-1 px-6 mt-4 mb-2 overflow-y-auto custom-scrollbar" aria-busy={refreshing}>
             {loading ? (
                <div className="space-y-2">
                  {[1,2,3,4].map(i => (
@@ -196,6 +270,7 @@ export const McpStatusPanel: React.FC<McpStatusPanelProps> = ({ visible, onClose
               Secure Stdio Transport Protocol
             </p>
             <button 
+              type="button"
               onClick={onClose}
               className="px-6 py-2 bg-zed-element dark:bg-zed-dark-element hover:opacity-80 text-[10px] font-bold uppercase tracking-widest transition-all rounded"
             >
