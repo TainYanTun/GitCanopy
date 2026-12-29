@@ -102,7 +102,7 @@ const JobLogPanel: React.FC<{
           )}
         </span>
       </div>
-      <div className="px-3 py-2 max-h-72 overflow-y-auto">
+      <div className="px-3 py-2 max-h-72 overflow-y-auto overflow-x-hidden">
         {state?.status === "loading" ? (
           showLoading ? (
             <span className="inline-flex items-center gap-2 text-[10px] font-mono text-zed-muted dark:text-zed-dark-muted">
@@ -130,7 +130,7 @@ const JobLogPanel: React.FC<{
                   {state.text.length.toLocaleString()} characters
                 </div>
               )}
-              <pre className="m-0 whitespace-pre-wrap break-words font-mono text-[10px] leading-relaxed text-zed-text dark:text-zed-dark-text opacity-80">
+              <pre className="m-0 whitespace-pre-wrap break-words [overflow-wrap:anywhere] font-mono text-[10px] leading-relaxed text-zed-text dark:text-zed-dark-text opacity-80">
                 {state.text.length > MAX_INLINE_LOG_CHARS
                   ? state.text.slice(-MAX_INLINE_LOG_CHARS)
                   : state.text}

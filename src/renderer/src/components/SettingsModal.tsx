@@ -92,6 +92,18 @@ const ModelPicker: React.FC<ModelPickerProps> = ({
       const input = inputRef.current;
       if (!input) return;
       const rect = input.getBoundingClientRect();
+      // If the Settings panel scrolls the field out of view, dismiss the menu
+      // rather than leaving it detached at the viewport edge.
+      if (
+        rect.bottom < 0 ||
+        rect.top > window.innerHeight ||
+        rect.right < 0 ||
+        rect.left > window.innerWidth
+      ) {
+        setOpen(false);
+        setFilter("");
+        return;
+      }
       const gap = 4;
       const viewportPadding = 8;
       const spaceBelow =

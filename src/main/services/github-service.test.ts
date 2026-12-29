@@ -163,6 +163,26 @@ describe("GitHubService.getWorkflowJobLogs", () => {
     expect(calls[1].init.headers.Authorization).toBeUndefined();
   });
 
+  test("resolves relative redirect locations against the logs API URL", async () => {
+    const calls: string[] = [];
+    const fetchImpl: FetchLike = async (url, init) => {
+      calls.push(url);
+      if (calls.length === 1) {
+        return response(302, "", { location: "/download/logs/71?sig=abc" });
+      }
+      expect(init.headers.Authorization).toBeUndefined();
+      return response(200, "relative redirect log", {}, "text");
+    };
+
+    const service = makeService(fetchImpl);
+    const logs = await service.getWorkflowJobLogs("/repo", 71);
+
+    expect(logs).toBe("relative redirect log");
+    expect(calls[1]).toBe(
+      "https://api.github.com/download/logs/71?sig=abc",
+    );
+  });
+
   test("keeps the tail of oversized logs", async () => {
     const huge = `start-${"x".repeat(250_000)}-tail`;
     const fetchImpl: FetchLike = async () =>

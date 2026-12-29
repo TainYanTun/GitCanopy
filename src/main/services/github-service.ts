@@ -187,7 +187,7 @@ export class GitHubService {
 
       let downloadUrl: URL;
       try {
-        downloadUrl = new URL(location);
+        downloadUrl = new URL(location, logsUrl);
       } catch {
         throw new Error("GitHub Actions logs redirect returned an invalid URL.");
       }
