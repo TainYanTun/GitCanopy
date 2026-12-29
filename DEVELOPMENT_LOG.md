@@ -2,6 +2,22 @@
 
 This document tracks the features and fixes implemented in the GitCanopy codebase.
 
+## [2026-12-30] - GitLab MCP 403 Fix
+
+### Root Cause
+- The saved `gitlabApiUrl` was a web project URL (`https://gitlab.com/TainYanTun/GitCanopy`). The GitLab MCP server received it as `GITLAB_API_URL` and requested `<project-url>/projects/...`, which resolves to a Cloudflare-protected GitLab web route returning an HTML `403 Forbidden / Just a moment...` challenge. A direct request to the normalized `https://gitlab.com/api/v4/projects/80436201` returned `200` with the project JSON; `/api/v4/user` also returned `200` for the configured token (`TainYanTun`).
+
+### Changes
+- Added `src/shared/gitlab-url.ts` (`normalizeGitLabApiUrl`, `DEFAULT_GITLAB_API_URL`) to turn instance roots, web project/subgroup URLs, existing `/api/v4` URLs, and relative install roots into a clean API v4 base, stripping embedded credentials/query/hash.
+- Applied normalization in `McpService.connectGitLab` (and reject unparseable non-empty URLs before spawning), `GitLabAgentService.createIssue`, `validateSettings` on save, and `SettingsService.getSettings` on load.
+- Updated the Settings helper text to explain that instance or project URLs are normalized to `/api/v4`.
+
+### Verification
+- `bun test`: **99 pass / 0 fail / 450 `expect()` calls**.
+- `bun run type-check`, `bun run lint:js`, `bun run lint:css`, and `bun run build` pass.
+- Live GitLab API check with the saved token via normalized URL: project endpoint `200`, user endpoint `200`.
+- End-to-end MCP check through `McpService.connectGitLab`: 40 tools discovered, `get_project` returned project JSON with `isError=false` (no Cloudflare challenge).
+
 ## [2026-12-29] - v1.5.0 Release Preparation
 
 ### Audit & Polish

@@ -5,6 +5,7 @@ import { AppSettings } from '../../shared/types';
 import { getAppDataPath, safeJsonParse } from '../utils';
 import { logError } from './logger-service';
 import { validateSettings } from './settings-validation';
+import { normalizeGitLabApiUrl } from '../../shared/gitlab-url';
 import {
   DEFAULT_CLAUDE_MODEL,
   DEFAULT_GEMINI_MODEL,
@@ -50,6 +51,13 @@ export class SettingsService {
       }
       if (mergedSettings.claudeModel) {
         mergedSettings.claudeModel = migrateClaudeModel(mergedSettings.claudeModel);
+      }
+
+      // Normalize legacy GitLab web/project URLs to the API v4 base URL so
+      // requests do not hit Cloudflare-protected HTML routes.
+      if (mergedSettings.gitlabApiUrl) {
+        const normalizedGitLabApiUrl = normalizeGitLabApiUrl(mergedSettings.gitlabApiUrl);
+        mergedSettings.gitlabApiUrl = normalizedGitLabApiUrl;
       }
 
       // Decrypt tokens if they exist and are encrypted

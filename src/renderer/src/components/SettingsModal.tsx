@@ -674,6 +674,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ visible, onClose, 
                         />
                         <p className="text-[10px] text-zed-muted mt-1 leading-relaxed">
                           Only needed for <strong>self-hosted</strong> GitLab instances. Leave empty for GitLab.com.
+                          Instance or project URLs are normalized to <code>/api/v4</code> automatically.
                         </p>
                       </div>
                       

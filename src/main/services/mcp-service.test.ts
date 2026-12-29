@@ -47,6 +47,31 @@ describe("McpService GitLab connection", () => {
     expect(captured.env.GITLAB_PERSONAL_ACCESS_TOKEN).toBe("secret-token");
     expect(captured.env.GITLAB_API_URL).toBe("https://gitlab.example.com/api/v4");
   });
+
+  test("normalizes web project URLs instead of sending API calls to Cloudflare-protected pages", async () => {
+    const service = new McpService();
+    let captured: any;
+    (service as any).connectServer = async (config: any) => {
+      captured = config;
+    };
+
+    await service.connectGitLab("secret-token", "https://gitlab.com/TainYanTun/GitCanopy");
+
+    expect(captured.env.GITLAB_API_URL).toBe("https://gitlab.com/api/v4");
+  });
+
+  test("rejects an unparseable GitLab API URL before spawning the server", async () => {
+    const service = new McpService();
+    let spawned = false;
+    (service as any).connectServer = async () => {
+      spawned = true;
+    };
+
+    await expect(service.connectGitLab("secret-token", "ftp://example.com")).rejects.toThrow(
+      /Invalid GitLab API URL/,
+    );
+    expect(spawned).toBe(false);
+  });
 });
 
 describe("McpService UI refresh", () => {

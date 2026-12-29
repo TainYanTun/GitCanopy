@@ -1,3 +1,9 @@
+## [Unreleased]
+
+### Fixes
+- **GitLab MCP 403 Cloudflare challenge fixed:** Settings accepts instance/project URLs such as `https://gitlab.com/owner/project`, but those web URLs were passed directly to the MCP server as `GITLAB_API_URL`, so requests hit Cloudflare-protected HTML pages and returned `403 Forbidden / Just a moment...`. GitLab URLs are now normalized to the `/api/v4` base everywhere (MCP connection, GitLab issue creation, settings load/save), so project and `/user` API requests return JSON again. Invalid URLs fail with a clear message instead of silently spawning a misconfigured server. Settings text clarifies that instance/project URLs are normalized automatically.
+- Expanded the unit suite to **99 tests** (450 `expect()` calls), adding GitLab URL normalization coverage (instance roots, existing `/api/v4`, web project/subgroup URLs, relative install roots, credential/query stripping, invalid URLs) plus MCP spawn/reject coverage for normalized and malformed URLs.
+
 ## [1.5.0] - 2026-12-29
 
 ### GitHub Actions

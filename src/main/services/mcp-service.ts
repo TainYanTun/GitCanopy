@@ -2,6 +2,7 @@ import { ChildProcess, spawn } from 'child_process';
 import { logError, logInfo } from './logger-service';
 import { JSONRPCClient } from 'json-rpc-2.0';
 import { getEnvWithFixedPath } from '../utils';
+import { normalizeGitLabApiUrl } from '../../shared/gitlab-url';
 import { EventEmitter } from 'events';
 
 interface McpTool {
@@ -202,8 +203,12 @@ export class McpService extends EventEmitter {
     const env: Record<string, string> = {
       GITLAB_PERSONAL_ACCESS_TOKEN: token,
     };
-    if (apiUrl) {
-      env.GITLAB_API_URL = apiUrl;
+    if (apiUrl && apiUrl.trim()) {
+      const normalized = normalizeGitLabApiUrl(apiUrl);
+      if (!normalized) {
+        throw new Error("Invalid GitLab API URL. Use an http(s) instance URL or API v4 URL.");
+      }
+      env.GITLAB_API_URL = normalized;
     }
 
     return this.connectServer({

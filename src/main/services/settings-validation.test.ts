@@ -74,7 +74,7 @@ describe("validateSettings", () => {
     expect(result.githubToken).toBe("enc:gh");
     expect(result.githubTokenCreated).toBe(123);
     expect(result.gitlabToken).toBe("enc:gl");
-    expect(result.gitlabApiUrl).toBe("https://gitlab.example.com");
+    expect(result.gitlabApiUrl).toBe("https://gitlab.example.com/api/v4");
     expect(result.gitlabProjectId).toBe("42");
     expect(result.gitlabProjectPath).toBe("group/project");
     expect(result.geminiModel).toBe("gemini-3.5-flash-lite");

@@ -3,6 +3,7 @@ import { logError, logInfo } from './logger-service';
 import { McpService } from './mcp-service';
 import { AiService, AiProvider, AgentToolExchange } from './ai-service';
 import { AgentStep, ChatMessage, MAX_AGENT_STEPS } from '../../shared/types';
+import { DEFAULT_GITLAB_API_URL, normalizeGitLabApiUrl } from '../../shared/gitlab-url';
 
 export { MAX_AGENT_STEPS };
 
@@ -478,13 +479,9 @@ export class GitLabAgentService {
     // Ensure projectId is numeric or URL-encoded path
     const numericId = projectId.replace('gid://gitlab/Project/', '');
 
-    // Respect self-hosted GitLab API URLs from Settings; default to GitLab.com
-    let baseUrl = (apiUrl || '').trim().replace(/\/+$/, '');
-    if (!baseUrl) {
-      baseUrl = 'https://gitlab.com/api/v4';
-    } else if (!/\/api\/v4$/.test(baseUrl)) {
-      baseUrl = `${baseUrl}/api/v4`;
-    }
+    // Respect self-hosted GitLab API URLs from Settings; default to GitLab.com.
+    // Normalize instance/project URLs so requests never hit Cloudflare HTML routes.
+    const baseUrl = normalizeGitLabApiUrl(apiUrl) || DEFAULT_GITLAB_API_URL;
 
     const url = `${baseUrl}/projects/${encodeURIComponent(numericId)}/issues`;
 

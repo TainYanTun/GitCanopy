@@ -1,4 +1,5 @@
 import { AppSettings, WindowState } from "../../shared/types";
+import { normalizeGitLabApiUrl } from "../../shared/gitlab-url";
 import {
   migrateClaudeModel,
   migrateGeminiModel,
@@ -55,7 +56,10 @@ export function validateSettings(settings: AppSettings): AppSettings {
     validated.gitlabToken = settings.gitlabToken;
   }
   if (settings.gitlabApiUrl && typeof settings.gitlabApiUrl === "string") {
-    validated.gitlabApiUrl = settings.gitlabApiUrl;
+    const normalizedGitLabApiUrl = normalizeGitLabApiUrl(settings.gitlabApiUrl);
+    if (normalizedGitLabApiUrl) {
+      validated.gitlabApiUrl = normalizedGitLabApiUrl;
+    }
   }
   if (settings.gitlabProjectPath && typeof settings.gitlabProjectPath === "string") {
     validated.gitlabProjectPath = settings.gitlabProjectPath;
