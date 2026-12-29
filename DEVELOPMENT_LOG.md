@@ -2,6 +2,15 @@
 
 This document tracks the features and fixes implemented in the GitCanopy codebase.
 
+## [2026-12-29] - CI Verification & Live Triage Trial (post-v1.4.2)
+
+- Added `.github/workflows/ci.yml`: runs `bun install --frozen-lockfile`, `bun test`, `bun run type-check`, `bun run lint:js`, and `bun run build` on pushes to `main` and pull requests. A manual `workflow_dispatch` boolean input `simulate_failure` adds a deliberately failing step at the end so CI failure triage can be demoed on demand without breaking `main`.
+- Verified the workflow live on GitHub: CI run `52513543454` on `main` passed all steps in 37s.
+- Dispatched a simulated failure on branch `demo/ci-triage-failure` (run `52513712686`). Live verification against the real GitHub API and the app's configured Gemini provider:
+  - `GitHubService.getWorkflowRunJobs` returned the job with 12 steps and identified `Simulated failure (workflow_dispatch demo)` as the failed step.
+  - `GitHubService.getWorkflowJobLogs` downloaded and cleaned the 33,309-character job log through the signed redirect without forwarding the token.
+  - `CiTriageService.analyzeFailure` + real `gemini-3.5-flash-lite` produced a correct root-cause report quoting the simulated-failure log lines.
+
 ## [2026-12-29] - GitHub Actions Triage & Picker Scroll (post-v1.4.2)
 
 ### Features
