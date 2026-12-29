@@ -23,7 +23,7 @@ GitCanopy is a high-performance, minimalist desktop Git client (Electron + React
 - **Quality Reviewer & Security Audit:** audits staged diffs for bugs, performance issues, and secrets/vulnerabilities before you push.
 - **Instructional Conflict Resolution:** resolve merge conflicts with natural-language instructions instead of line-by-line picks.
 - **Git Time Machine & Reflog:** scrub through history to inspect and recover repository states.
-- **GitHub Actions view & issue creation:** inspect workflow runs and create GitLab issues (including self-hosted GitLab via a configurable API URL).
+- **GitHub Actions view & issue creation:** inspect workflow runs, expand jobs/steps in-app, run Mycelia CI failure triage on failed runs (with a clear link to full logs on GitHub), and create GitLab issues (including self-hosted GitLab via a configurable API URL).
 
 ## 🏗️ How we built it
 
@@ -71,7 +71,7 @@ bun test
 bun run type-check
 bun run lint:js
 ```
-The Bun unit suite (80 tests, 375 assertions) covers settings validation (window state, credentials, models, retired-model migration), AI request retries/timeouts/cancellation and Gemini/OpenAI/Claude agent cycles, OpenAI Responses API and Claude thinking-block replay, JSON output mode, empty/malformed provider responses, model-not-found hints, MCP tool registry collisions/timeouts/schema cleaning, package pinning and live refresh/reconnect, the bounded agent loop and step trace, direct `@tool` parsing, raw Git command flag blocking, Git ref validation, clone-name sanitization, symlink-safe path containment, commit/branch classification, and per-repository chat-history persistence — with no Electron runtime required. OpenAI and Claude request/response contracts are verified with mocked HTTP responses; live calls require provider API keys.
+The Bun unit suite (90 tests, 427 assertions) covers settings validation (window state, credentials, models, retired-model migration), AI request retries/timeouts/cancellation and Gemini/OpenAI/Claude agent cycles, OpenAI Responses API and Claude thinking-block replay, JSON output mode, empty/malformed provider responses, model-not-found hints, MCP tool registry collisions/timeouts/schema cleaning, package pinning and live refresh/reconnect, the bounded agent loop and step trace, direct `@tool` parsing, GitHub Actions job/log retrieval and CI triage orchestration, raw Git command flag blocking, Git ref validation, clone-name sanitization, symlink-safe path containment, commit/branch classification, and per-repository chat-history persistence — with no Electron runtime required. OpenAI and Claude request/response contracts are verified with mocked HTTP responses; live calls require provider API keys.
 
 ## 🚀 Challenges we ran into
 - **Agentic reliability:** getting tool parameters right (e.g., GitLab project IDs vs paths), handling tool errors gracefully, and preventing infinite tool loops without losing the user's answer. We solved this with explicit project-context injection into schema-declared fields, error feedback as tool results, a 5-step cap, and a forced final no-tools turn.

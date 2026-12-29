@@ -207,19 +207,58 @@ export interface AppSettings {
   claudeModel?: string;
 }
 
+export type WorkflowJobStatus =
+  | "queued"
+  | "in_progress"
+  | "completed"
+  | "waiting"
+  | "pending"
+  | "requested";
+
+export type WorkflowConclusion =
+  | "success"
+  | "failure"
+  | "cancelled"
+  | "skipped"
+  | "timed_out"
+  | "action_required"
+  | "neutral"
+  | "stale"
+  | null;
+
 export interface WorkflowRunStep {
   name: string;
-  status: "queued" | "in_progress" | "completed";
-  conclusion:
-    | "success"
-    | "failure"
-    | "cancelled"
-    | "skipped"
-    | "timed_out"
-    | "action_required"
-    | "neutral"
-    | null;
+  status: WorkflowJobStatus;
+  conclusion: WorkflowConclusion;
   number: number;
+  started_at?: string;
+  completed_at?: string;
+}
+
+export interface WorkflowRunJob {
+  id: number;
+  run_id: number;
+  name: string;
+  status: WorkflowJobStatus;
+  conclusion: WorkflowConclusion;
+  started_at?: string;
+  completed_at?: string;
+  html_url: string;
+  steps: WorkflowRunStep[];
+}
+
+export interface WorkflowAnalyzedJob {
+  id: number;
+  name: string;
+  html_url: string;
+  failedSteps: string[];
+  logsIncluded: boolean;
+  logNote?: string;
+}
+
+export interface WorkflowFailureAnalysis {
+  analysis: string;
+  jobs: WorkflowAnalyzedJob[];
 }
 
 export interface WorkflowRun {
@@ -501,6 +540,14 @@ export interface GitCanopyAPI {
     repoPath: string,
     branchName?: string,
   ) => Promise<WorkflowRun[]>;
+  getWorkflowRunJobs: (
+    repoPath: string,
+    runId: number,
+  ) => Promise<WorkflowRunJob[]>;
+  analyzeWorkflowFailure: (
+    repoPath: string,
+    run: WorkflowRun,
+  ) => Promise<WorkflowFailureAnalysis>;
   validateGitHubToken: (token: string) => Promise<boolean>;
 
   // File system operations

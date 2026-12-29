@@ -76,7 +76,7 @@ bun run lint:js
 bun run build
 ```
 
-Coverage includes: settings validation (window state, credentials, model/provider, retired-model migration), AI model selection and request retries/timeouts/cancellation, Gemini/OpenAI/Claude agent cycles and empty/malformed responses, OpenAI Responses API tool/reasoning replay, Claude thinking-block/tool-result replay, MCP tool registry collisions, tool-call timeouts, package pinning and live refresh/reconnect, the bounded agent loop and step trace, direct `@tool` parsing, raw Git command flag blocking, Git ref validation, clone-name sanitization, symlink-safe path containment, commit/branch classification, and per-repository chat-history persistence (80 tests). OpenAI and Claude contracts are covered with mocked HTTP responses; live calls require configured provider keys.
+Coverage includes: settings validation (window state, credentials, model/provider, retired-model migration), AI model selection and request retries/timeouts/cancellation, Gemini/OpenAI/Claude agent cycles and empty/malformed responses, OpenAI Responses API tool/reasoning replay, Claude thinking-block/tool-result replay, MCP tool registry collisions, tool-call timeouts, package pinning and live refresh/reconnect, the bounded agent loop and step trace, direct `@tool` parsing, GitHub Actions job/log retrieval (redirect token hygiene, ANSI/OSC stripping, truncation), CI triage orchestration and prompt limits, raw Git command flag blocking, Git ref validation, clone-name sanitization, symlink-safe path containment, commit/branch classification, and per-repository chat-history persistence (90 tests). OpenAI and Claude contracts are covered with mocked HTTP responses; live calls require configured provider keys.
 
 ## 🏗 Architecture Overview
 
@@ -164,7 +164,7 @@ When a merge conflict occurs:
 - **Push to Remote:** One-click synchronization with your remote server when your local branch is ahead.
 
 ### 3. CI/CD & Insights
-- **GitHub Actions Explorer:** Live monitoring of CI/CD pipelines with real-time status updates and manual refresh capability.
+- **GitHub Actions Explorer:** Live monitoring of CI/CD pipelines with real-time status updates and manual refresh capability. Expand any run to inspect jobs and steps in-app, open job logs on GitHub, or run **Mycelia CI Triage** on failed runs to get a root-cause report from the failed job logs.
 - **Stash Gallery:** A visual interface for managing git stashes, featuring an **Expandable Preview** to inspect affected files before applying.
 - **Team Metrics:** Analyze contributor impact, commit frequency, and activity over time.
 - **Hotspots:** Identify high-churn files that are frequently modified.

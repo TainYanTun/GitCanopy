@@ -160,6 +160,10 @@ const gitcanopyAPI: GitCanopyAPI = {
   // GitHub Integration
   getWorkflowRuns: (repoPath: string, branchName?: string) => 
     ipcRenderer.invoke("get-workflow-runs", repoPath, branchName),
+  getWorkflowRunJobs: (repoPath: string, runId: number) =>
+    ipcRenderer.invoke("get-workflow-run-jobs", repoPath, runId),
+  analyzeWorkflowFailure: (repoPath: string, run: any) =>
+    ipcRenderer.invoke("analyze-workflow-failure", repoPath, run),
   validateGitHubToken: (token: string) => 
     ipcRenderer.invoke("validate-github-token", token),
 

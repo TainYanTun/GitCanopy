@@ -50,7 +50,7 @@ History is a living thing. Use the **Time Machine** scrubber to travel back to a
     - **Railway-Style Graph:** Lane-persistent commit graphs with semantic coloring.
     - **Precision Multi-selection (V):** Marquee-style bulk selection for squashing and hash copying.
     - **Git Time Machine:** Interactive historical scrubber to visualize repo evolution over time.
-- **Actions Explorer:** Real-time GitHub Actions monitoring with instant sync and branch filtering.
+- **Actions Explorer:** Real-time GitHub Actions monitoring with instant sync and branch filtering. Expand runs to inspect jobs/steps inline, open job logs on GitHub, or run **Mycelia CI Triage** on failed runs for a root-cause report.
 - **Professional Performance:** 60FPS virtualized rendering and background worker-powered layouts.
 - **Seamless Workflow:** Atomic staging, high-fidelity diffs, and integrated remote synchronization.
 - **Deep Insights:** Contributor metrics, file hotspots, and a visual stash gallery with file previews.

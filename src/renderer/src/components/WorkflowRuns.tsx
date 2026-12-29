@@ -1,8 +1,13 @@
 import React, { useState, useEffect } from "react";
-import { WorkflowRun } from "@shared/types";
+import {
+  WorkflowFailureAnalysis,
+  WorkflowRun,
+  WorkflowRunJob,
+} from "@shared/types";
 import {
   CheckCircleOutlined,
   CloseCircleOutlined,
+  CloseOutlined,
   WarningOutlined,
   GithubOutlined,
   SyncOutlined,
@@ -12,14 +17,42 @@ import {
   StopOutlined,
   SearchOutlined,
   TagOutlined,
+  DownOutlined,
+  MinusCircleOutlined,
 } from "@ant-design/icons";
 import { Modal } from "antd";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import moment from "moment";
 import { useToast } from "./ToastContext";
+import { MyceliaIcon } from "./MyceliaIcon";
 
 interface WorkflowRunsProps {
   repoPath: string;
   currentBranch: string;
+}
+
+const FAILED_CONCLUSIONS = new Set(["failure", "timed_out", "action_required"]);
+const LOADING_UI_DELAY_MS = 220;
+
+function isFailedConclusion(conclusion: string | null | undefined): boolean {
+  return Boolean(conclusion && FAILED_CONCLUSIONS.has(conclusion));
+}
+
+function getErrorMessage(error: unknown, fallback: string): string {
+  const message = error instanceof Error ? error.message : String(error ?? "");
+  if (!message) return fallback;
+  return message
+    .replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, "")
+    .trim();
+}
+
+function formatRunDuration(start?: string, end?: string): string {
+  if (!start || !end) return "";
+  const duration = moment.duration(moment(end).diff(moment(start)));
+  const totalSeconds = Math.max(0, Math.floor(duration.asSeconds()));
+  if (totalSeconds < 60) return `${totalSeconds}s`;
+  return `${Math.floor(totalSeconds / 60)}m ${totalSeconds % 60}s`;
 }
 
 export const WorkflowRuns: React.FC<WorkflowRunsProps> = ({
@@ -39,6 +72,46 @@ export const WorkflowRuns: React.FC<WorkflowRunsProps> = ({
   const [isDisconnectModalVisible, setIsDisconnectModalVisible] =
     useState(false);
   const [isConnectModalVisible, setIsConnectModalVisible] = useState(false);
+  const [expandedRunId, setExpandedRunId] = useState<number | null>(null);
+  const [jobsByRun, setJobsByRun] = useState<Record<number, WorkflowRunJob[]>>({});
+  const [jobsLoadingRunId, setJobsLoadingRunId] = useState<number | null>(null);
+  const [showJobsLoading, setShowJobsLoading] = useState(false);
+  const [jobsErrors, setJobsErrors] = useState<Record<number, string>>({});
+  const [analyzingRunId, setAnalyzingRunId] = useState<number | null>(null);
+  const [showAnalyzeLoading, setShowAnalyzeLoading] = useState(false);
+  const [analysisRun, setAnalysisRun] = useState<WorkflowRun | null>(null);
+  const [analysisResult, setAnalysisResult] =
+    useState<WorkflowFailureAnalysis | null>(null);
+  const [isAnalysisModalOpen, setIsAnalysisModalOpen] = useState(false);
+
+  useEffect(() => {
+    if (jobsLoadingRunId === null) {
+      setShowJobsLoading(false);
+      return;
+    }
+    const timer = setTimeout(() => setShowJobsLoading(true), LOADING_UI_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [jobsLoadingRunId]);
+
+  useEffect(() => {
+    if (analyzingRunId === null) {
+      setShowAnalyzeLoading(false);
+      return;
+    }
+    const timer = setTimeout(() => setShowAnalyzeLoading(true), LOADING_UI_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [analyzingRunId]);
+
+  useEffect(() => {
+    setExpandedRunId(null);
+    setJobsByRun({});
+    setJobsErrors({});
+    setJobsLoadingRunId(null);
+    setAnalyzingRunId(null);
+    setAnalysisRun(null);
+    setAnalysisResult(null);
+    setIsAnalysisModalOpen(false);
+  }, [repoPath]);
 
   const fetchRuns = async () => {
     if (isAuthError) return;
@@ -184,13 +257,73 @@ export const WorkflowRuns: React.FC<WorkflowRunsProps> = ({
     if (conclusion === "success")
       return <CheckCircleOutlined className="text-green-500" />;
 
-    if (conclusion === "failure")
+    if (conclusion === "failure" || conclusion === "timed_out")
       return <CloseCircleOutlined className="text-red-500" />;
 
     if (conclusion === "cancelled")
       return <StopOutlined className="text-gray-500" />;
 
+    if (conclusion === "skipped" || conclusion === "neutral")
+      return <MinusCircleOutlined className="text-gray-400" />;
+
     return <WarningOutlined className="text-yellow-500" />;
+  };
+
+  const loadJobs = async (runId: number) => {
+    const hasCached = Boolean(jobsByRun[runId]);
+    if (!hasCached) setJobsLoadingRunId(runId);
+    setJobsErrors((prev) => {
+      const next = { ...prev };
+      delete next[runId];
+      return next;
+    });
+
+    try {
+      const jobs = await window.gitcanopyAPI.getWorkflowRunJobs(repoPath, runId);
+      setJobsByRun((prev) => ({ ...prev, [runId]: jobs }));
+    } catch (error) {
+      const message = getErrorMessage(error, "Failed to load workflow jobs.");
+      if (hasCached) {
+        showToast(message, "error");
+      } else {
+        setJobsErrors((prev) => ({ ...prev, [runId]: message }));
+      }
+      if (message.includes("401") || message.includes("Unauthorized")) {
+        setIsAuthError(true);
+      }
+    } finally {
+      setJobsLoadingRunId((current) => (current === runId ? null : current));
+    }
+  };
+
+  const toggleRun = (run: WorkflowRun) => {
+    const nextExpanded = expandedRunId === run.id ? null : run.id;
+    setExpandedRunId(nextExpanded);
+    if (nextExpanded === run.id) {
+      void loadJobs(run.id);
+    }
+  };
+
+  const handleAnalyzeFailure = async (run: WorkflowRun) => {
+    if (analyzingRunId !== null) return;
+    setAnalyzingRunId(run.id);
+    try {
+      const result = await window.gitcanopyAPI.analyzeWorkflowFailure(
+        repoPath,
+        run,
+      );
+      setAnalysisRun(run);
+      setAnalysisResult(result);
+      setIsAnalysisModalOpen(true);
+    } catch (error) {
+      const message = getErrorMessage(error, "Failed to analyze workflow failure.");
+      showToast(message, "error");
+      if (message.includes("401") || message.includes("Unauthorized")) {
+        setIsAuthError(true);
+      }
+    } finally {
+      setAnalyzingRunId(null);
+    }
   };
 
   const getStatusColor = (status: string, conclusion: string | null) => {
@@ -431,70 +564,248 @@ export const WorkflowRuns: React.FC<WorkflowRunsProps> = ({
                       ? `${Math.floor(duration.asSeconds())}s`
                       : `${Math.floor(duration.asMinutes())}m ${duration.seconds()}s`;
 
+                  const isExpanded = expandedRunId === run.id;
+                  const jobs = jobsByRun[run.id];
+                  const failed = isFailedConclusion(run.conclusion);
+                  const isAnalyzingThis = analyzingRunId === run.id;
+
                   return (
                     <div
                       key={run.id}
-                      onClick={() =>
-                        window.gitcanopyAPI.openExternal(run.html_url)
-                      }
-                      className="flex items-center px-6 py-3 border-b border-zed-border/30 dark:border-zed-dark-border/30 hover:bg-zed-element/20 dark:hover:bg-zed-dark-element/20 cursor-pointer group transition-colors relative"
+                      className="border-b border-zed-border/30 dark:border-zed-dark-border/30"
                     >
-                      {/* Status Strip */}
                       <div
-                        className={`absolute left-0 top-2 bottom-2 w-0.5 rounded-full ${getStatusColor(run.status, run.conclusion)} opacity-60`}
-                      />
+                        role="button"
+                        tabIndex={0}
+                        aria-expanded={isExpanded}
+                        onClick={() => toggleRun(run)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            toggleRun(run);
+                          }
+                        }}
+                        className="flex items-center px-6 py-3 hover:bg-zed-element/20 dark:hover:bg-zed-dark-element/20 cursor-pointer group transition-colors relative focus:outline-none focus-visible:ring-1 focus-visible:ring-zed-accent/50"
+                      >
+                        {/* Status Strip */}
+                        <div
+                          className={`absolute left-0 top-2 bottom-2 w-0.5 rounded-full ${getStatusColor(run.status, run.conclusion)} opacity-60`}
+                        />
 
-                      {/* Status Icon */}
-                      <div className="w-8 shrink-0 flex items-center justify-start ml-2">
-                        {getStatusIcon(run.status, run.conclusion)}
-                      </div>
-
-                      {/* Activity Info */}
-                      <div className="flex-1 min-w-0 flex flex-col gap-0.5">
-                        <div className="text-sm font-medium text-zed-text dark:text-zed-dark-text truncate leading-snug">
-                          {run.display_title}
+                        {/* Status Icon */}
+                        <div className="w-8 shrink-0 flex items-center justify-start ml-2">
+                          {getStatusIcon(run.status, run.conclusion)}
                         </div>
-                        <div className="flex items-center gap-2 text-zed-muted dark:text-zed-dark-muted text-[10px] opacity-60">
-                          <span className="font-bold uppercase tracking-tight">
-                            {run.name} #{run.run_number}:
-                          </span>
-                          <span>by {run.actor.login}</span>
-                          <span>•</span>
-                          <span className="flex items-center gap-1">
-                            <span className="opacity-50">on</span>
-                            {run.head_branch?.startsWith("v") ? (
-                              <TagOutlined className="text-[8px] opacity-80" />
-                            ) : (
-                              <BranchesOutlined className="text-[8px] opacity-80" />
+
+                        {/* Activity Info */}
+                        <div className="flex-1 min-w-0 flex flex-col gap-0.5">
+                          <div className="text-sm font-medium text-zed-text dark:text-zed-dark-text truncate leading-snug">
+                            {run.display_title}
+                          </div>
+                          <div className="flex items-center gap-2 text-zed-muted dark:text-zed-dark-muted text-[10px] opacity-60">
+                            <span className="font-bold uppercase tracking-tight">
+                              {run.name} #{run.run_number}:
+                            </span>
+                            <span>by {run.actor.login}</span>
+                            <span>•</span>
+                            <span className="flex items-center gap-1">
+                              <span className="opacity-50">on</span>
+                              {run.head_branch?.startsWith("v") ? (
+                                <TagOutlined className="text-[8px] opacity-80" />
+                              ) : (
+                                <BranchesOutlined className="text-[8px] opacity-80" />
+                              )}
+                              <span className="text-zed-text dark:text-zed-dark-text font-medium">
+                                {run.head_branch}
+                              </span>
+                            </span>
+                            <span>•</span>
+                            <span className="flex items-center gap-1">
+                              <span className="opacity-50">commit</span>
+                              <span className="font-mono text-zed-text dark:text-zed-dark-text opacity-80">
+                                {run.head_sha.substring(0, 7)}
+                              </span>
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Timing Content */}
+                        <div className="flex items-center gap-4 text-right shrink-0">
+                          <div className="flex flex-col items-end gap-0.5">
+                            <div className="text-[10px] font-mono text-zed-text dark:text-zed-dark-text opacity-80">
+                              {durationString}
+                            </div>
+                            <div className="text-[10px] text-zed-muted dark:text-zed-dark-muted">
+                              {moment(run.created_at).fromNow()}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1.5">
+                            {failed && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void handleAnalyzeFailure(run);
+                                }}
+                                disabled={analyzingRunId !== null}
+                                title="Analyze failure with Mycelia"
+                                aria-label={`Analyze failure for ${run.display_title} with Mycelia`}
+                                className="inline-flex items-center gap-1.5 px-2 py-1 rounded-sm text-[9px] font-bold uppercase tracking-wider text-red-500 bg-red-500/10 border border-red-500/20 hover:bg-red-500/20 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                              >
+                                {isAnalyzingThis && showAnalyzeLoading ? (
+                                  <SyncOutlined spin className="text-[10px]" />
+                                ) : (
+                                  <MyceliaIcon className="w-3 h-3" />
+                                )}
+                                <span>
+                                  {isAnalyzingThis
+                                    ? showAnalyzeLoading
+                                      ? "Analyzing..."
+                                      : "Analyzing"
+                                    : "Analyze"}
+                                </span>
+                              </button>
                             )}
-                            <span className="text-zed-text dark:text-zed-dark-text font-medium">
-                              {run.head_branch}
-                            </span>
-                          </span>
-                          <span>•</span>
-                          <span className="flex items-center gap-1">
-                            <span className="opacity-50">commit</span>
-                            <span className="font-mono text-zed-text dark:text-zed-dark-text opacity-80">
-                              {run.head_sha.substring(0, 7)}
-                            </span>
-                          </span>
+
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                window.gitcanopyAPI.openExternal(run.html_url);
+                              }}
+                              title="Open run on GitHub"
+                              aria-label={`Open ${run.display_title} on GitHub`}
+                              className="p-1.5 rounded-sm text-zed-muted dark:text-zed-dark-muted hover:text-zed-text dark:hover:text-zed-dark-text hover:bg-zed-element dark:hover:bg-zed-dark-element transition-colors"
+                            >
+                              <ExportOutlined className="text-xs" />
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleRun(run);
+                              }}
+                              title={isExpanded ? "Hide jobs" : "Show jobs"}
+                              aria-label={
+                                isExpanded
+                                  ? `Hide jobs for ${run.display_title}`
+                                  : `Show jobs for ${run.display_title}`
+                              }
+                              className="p-1.5 rounded-sm text-zed-muted dark:text-zed-dark-muted hover:text-zed-text dark:hover:text-zed-dark-text hover:bg-zed-element dark:hover:bg-zed-dark-element transition-colors"
+                            >
+                              <DownOutlined
+                                className={`text-[10px] transition-transform ${isExpanded ? "rotate-180" : ""}`}
+                              />
+                            </button>
+                          </div>
                         </div>
                       </div>
 
-                      {/* Timing Content */}
-                      <div className="flex items-center gap-8 text-right shrink-0">
-                        <div className="flex flex-col items-end gap-0.5">
-                          <div className="text-[10px] font-mono text-zed-text dark:text-zed-dark-text opacity-80">
-                            {durationString}
-                          </div>
-                          <div className="text-[10px] text-zed-muted dark:text-zed-dark-muted">
-                            {moment(run.created_at).fromNow()}
-                          </div>
+                      {isExpanded && (
+                        <div className="px-6 pt-3 pb-4 pl-16 bg-zed-element/10 dark:bg-zed-dark-element/10 border-t border-zed-border/20 dark:border-zed-dark-border/20">
+                          {jobsLoadingRunId === run.id ? (
+                            showJobsLoading ? (
+                              <div className="flex items-center gap-2 py-3 text-[10px] font-mono uppercase tracking-wider text-zed-muted dark:text-zed-dark-muted">
+                                <SyncOutlined spin className="text-[10px]" />
+                                Loading jobs...
+                              </div>
+                            ) : null
+                          ) : jobsErrors[run.id] ? (
+                            <div className="flex items-center justify-between gap-3 py-2">
+                              <span className="text-[11px] text-red-500">
+                                {jobsErrors[run.id]}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => void loadJobs(run.id)}
+                                className="text-[9px] font-bold uppercase tracking-wider text-zed-muted hover:text-zed-text transition-colors"
+                              >
+                                Retry
+                              </button>
+                            </div>
+                          ) : jobs && jobs.length > 0 ? (
+                            <div className="flex flex-col gap-3">
+                              {jobs.map((job) => (
+                                <div
+                                  key={job.id}
+                                  className="rounded-sm border border-zed-border/40 dark:border-zed-dark-border/40 bg-zed-bg/60 dark:bg-zed-dark-bg/40"
+                                >
+                                  <div className="flex items-center gap-2 px-3 py-2">
+                                    <span className="shrink-0">
+                                      {getStatusIcon(job.status, job.conclusion)}
+                                    </span>
+                                    <span className="text-[11px] font-medium text-zed-text dark:text-zed-dark-text truncate flex-1">
+                                      {job.name}
+                                    </span>
+                                    <span className="text-[10px] font-mono text-zed-muted dark:text-zed-dark-muted opacity-70 shrink-0">
+                                      {formatRunDuration(
+                                        job.started_at,
+                                        job.completed_at,
+                                      )}
+                                    </span>
+                                    {job.html_url && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          window.gitcanopyAPI.openExternal(
+                                            job.html_url,
+                                          )
+                                        }
+                                        title="Open job logs on GitHub"
+                                        aria-label={`Open logs for ${job.name} on GitHub`}
+                                        className="p-1 rounded-sm text-zed-muted hover:text-zed-text dark:hover:text-zed-dark-text transition-colors shrink-0"
+                                      >
+                                        <ExportOutlined className="text-[10px]" />
+                                      </button>
+                                    )}
+                                  </div>
+                                  {job.steps.length > 0 && (
+                                    <div className="border-t border-zed-border/30 dark:border-zed-dark-border/30 px-3 py-1.5 flex flex-col gap-1">
+                                      {job.steps.map((step, stepIndex) => {
+                                        const stepFailed = isFailedConclusion(
+                                          step.conclusion,
+                                        );
+                                        return (
+                                          <div
+                                            key={`${job.id}-${step.number}-${stepIndex}`}
+                                            className={`flex items-center gap-2 text-[10px] ${
+                                              stepFailed
+                                                ? "text-red-500 font-medium"
+                                                : "text-zed-muted dark:text-zed-dark-muted"
+                                            }`}
+                                          >
+                                            <span className="shrink-0 scale-90">
+                                              {getStatusIcon(
+                                                step.status,
+                                                step.conclusion,
+                                              )}
+                                            </span>
+                                            <span className="truncate flex-1">
+                                              {step.name}
+                                            </span>
+                                            <span className="font-mono opacity-60 shrink-0">
+                                              {formatRunDuration(
+                                                step.started_at,
+                                                step.completed_at,
+                                              )}
+                                            </span>
+                                          </div>
+                                        );
+                                      })}
+                                    </div>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          ) : jobs ? (
+                            <div className="py-2 text-[11px] text-zed-muted dark:text-zed-dark-muted opacity-60">
+                              No jobs found for this run.
+                            </div>
+                          ) : null}
                         </div>
-                        <div className="w-6 flex justify-end opacity-0 group-hover:opacity-100 transition-opacity">
-                          <ExportOutlined className="text-zed-muted hover:text-zed-text text-xs" />
-                        </div>
-                      </div>
+                      )}
                     </div>
                   );
                 })}
@@ -502,6 +813,109 @@ export const WorkflowRuns: React.FC<WorkflowRunsProps> = ({
           )}
         </div>
       </div>
+
+      <Modal
+        title={null}
+        open={isAnalysisModalOpen}
+        onCancel={() => setIsAnalysisModalOpen(false)}
+        footer={null}
+        centered
+        width={720}
+        classNames={{
+          content:
+            "p-0 overflow-hidden bg-zed-bg dark:bg-zed-dark-surface rounded-lg border border-zed-border dark:border-zed-dark-border shadow-2xl",
+        }}
+      >
+        <div className="flex flex-col max-h-[80vh]">
+          <div className="flex items-start justify-between gap-4 px-6 py-4 border-b border-zed-border dark:border-zed-dark-border shrink-0">
+            <div className="flex items-start gap-3 min-w-0">
+              <div className="w-8 h-8 rounded-sm bg-zed-element dark:bg-zed-dark-element flex items-center justify-center shrink-0">
+                <MyceliaIcon className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-[10px] font-black uppercase tracking-[0.2em] text-zed-text dark:text-zed-dark-text">
+                  Mycelia CI Triage
+                </div>
+                <div className="text-xs text-zed-muted dark:text-zed-dark-muted truncate mt-1">
+                  {analysisRun
+                    ? `${analysisRun.name} #${analysisRun.run_number} · ${analysisRun.head_branch}`
+                    : "Workflow failure analysis"}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsAnalysisModalOpen(false)}
+              aria-label="Close analysis"
+              className="p-1.5 rounded-sm text-zed-muted hover:text-zed-text dark:hover:text-zed-dark-text hover:bg-zed-element dark:hover:bg-zed-dark-element transition-colors shrink-0"
+            >
+              <CloseOutlined className="text-xs" />
+            </button>
+          </div>
+
+          <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
+            {analysisResult && (
+              <>
+                <div className="flex flex-wrap gap-2">
+                  {analysisResult.jobs.map((job) => (
+                    <div
+                      key={job.id}
+                      className="rounded-sm border border-zed-border dark:border-zed-dark-border bg-zed-element/30 dark:bg-zed-dark-element/30 px-3 py-2 max-w-full"
+                    >
+                      <div className="text-[11px] font-medium text-zed-text dark:text-zed-dark-text truncate">
+                        {job.name}
+                      </div>
+                      <div className="text-[10px] text-red-500 mt-0.5 break-words">
+                        {job.failedSteps.length > 0
+                          ? `Failed: ${job.failedSteps.join(", ")}`
+                          : "Failed job"}
+                      </div>
+                      <div className="text-[10px] text-zed-muted dark:text-zed-dark-muted mt-0.5">
+                        {job.logsIncluded
+                          ? "Logs included"
+                          : job.logNote || "Logs unavailable"}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="markdown-content text-sm leading-relaxed text-zed-text dark:text-zed-dark-text">
+                  <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                    {analysisResult.analysis}
+                  </ReactMarkdown>
+                </div>
+              </>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between gap-3 px-6 py-3 border-t border-zed-border dark:border-zed-dark-border shrink-0">
+            <span className="text-[10px] text-zed-muted dark:text-zed-dark-muted leading-snug">
+              CI logs are treated as untrusted evidence. Review suggestions before applying.
+            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              {analysisRun && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    window.gitcanopyAPI.openExternal(analysisRun.html_url)
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest text-zed-muted hover:text-zed-text dark:hover:text-zed-dark-text transition-colors"
+                >
+                  <ExportOutlined className="text-[10px]" />
+                  GitHub
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setIsAnalysisModalOpen(false)}
+                className="px-4 py-1.5 bg-zed-accent hover:opacity-90 text-white text-[10px] font-bold uppercase tracking-widest rounded-sm transition-all"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      </Modal>
 
       <Modal
         title={null}

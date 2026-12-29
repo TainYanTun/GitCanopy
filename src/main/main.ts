@@ -16,6 +16,7 @@ import { SettingsService } from "./services/settings-service";
 import { AuthService } from "./services/auth-service";
 import { UpdateService } from "./services/update-service";
 import { GitHubService } from "./services/github-service";
+import { CiTriageService } from "./services/ci-triage-service";
 import { AiService } from "./services/ai-service";
 import { GitLabAgentService } from "./services/gitlab-duo-service";
 import { McpService } from "./services/mcp-service";
@@ -36,6 +37,7 @@ class GitCanopyApp {
   private authService: AuthService;
   private updateService: UpdateService;
   private githubService: GitHubService;
+  private ciTriageService: CiTriageService;
   private aiService: AiService;
   private gitLabAgentService: GitLabAgentService;
   private mcpService: McpService;
@@ -50,6 +52,7 @@ class GitCanopyApp {
     this.updateService = new UpdateService();
     this.githubService = new GitHubService(this.gitService, this.settingsService);
     this.aiService = new AiService();
+    this.ciTriageService = new CiTriageService(this.githubService, this.aiService);
     this.gitLabAgentService = new GitLabAgentService();
     this.mcpService = new McpService();
     this.chatHistoryService = new ChatHistoryService(path.join(getAppDataPath(), "chat-history.json"));
@@ -818,6 +821,18 @@ class GitCanopyApp {
         console.error("[get-workflow-runs] IPC error:", err?.message ?? err);
         return [];
       }
+    });
+    ipcMain.handle("get-workflow-run-jobs", async (_, repoPath: string, runId: number) => {
+      this.gitService.validateRepoPath(repoPath);
+      return this.githubService.getWorkflowRunJobs(repoPath, runId);
+    });
+    ipcMain.handle("analyze-workflow-failure", async (_, repoPath: string, run: any) => {
+      this.gitService.validateRepoPath(repoPath);
+      const { provider, apiKey, model } = await this.resolveAiConfig();
+      if (!apiKey) {
+        throw new Error(`AI API Key for ${provider} not found. Please configure it in Settings.`);
+      }
+      return this.ciTriageService.analyzeFailure(repoPath, run, apiKey, provider, model);
     });
     ipcMain.handle("validate-github-token", (_, token: string) => 
       this.githubService.validateGitHubToken(token)

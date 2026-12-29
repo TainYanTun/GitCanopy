@@ -1,5 +1,10 @@
 ## [Unreleased]
 
+### GitHub Actions
+- **In-app run details:** expand any workflow run to load its jobs and steps from GitHub, with status icons, durations, failed-step highlighting, and per-job “open logs on GitHub” links. Clicking a run no longer redirects straight to the browser.
+- **CI failure triage with Mycelia:** failed or timed-out runs now offer an **Analyze** action that fetches failed job logs on demand (up to 3 jobs), wraps them as untrusted evidence with size caps, and returns a Markdown root-cause report with failed steps and log availability shown per job. Raw logs stay on GitHub; the GitHub token is never forwarded to signed log download URLs.
+- **Settings model dropdown sizing:** model pickers now render in a portal with fixed positioning, flip above the input when space is tight, and scroll within the available viewport instead of being clipped by the Settings panel.
+
 ### AI Providers
 - **OpenAI now uses the Responses API:** switched from the retired Chat Completions defaults to `/v1/responses` (`store: false`, `include: ["reasoning.encrypted_content"]`). Multi-step tool calls replay the model's reasoning and `function_call` items with each `function_call_output`, and JSON-output features use `text.format`.
 - **Current OpenAI and Claude defaults:** new installs and fallbacks use `gpt-6.2-sol` and `claude-sonnet-5-6` instead of the retired `gpt-4o` and `claude-3-5-sonnet-latest`. Settings suggests current models for all three providers and still accepts any custom model ID.
@@ -12,7 +17,7 @@
 - **MCP Refresh now performs a real refresh:** The Refresh button re-runs `tools/list` on a live MCP connection or reconnects GitLab using saved credentials when the server is not running, instead of only re-reading cached state. Refresh failures are shown inline in the panel.
 - **MCP refresh UI no longer flashes skeletons:** Existing servers and tools stay visible while refreshing; the button shows a spinner and disables duplicate clicks, reopening the panel refreshes silently, and stale responses cannot overwrite newer results.
 - **Failed MCP handshakes no longer look connected:** Initialization or tool-discovery failures now disconnect the half-started process and return an error to the UI.
-- Expanded the unit suite to **80 tests** (375 `expect()` calls), including MCP live-refresh/reconnect/error propagation, OpenAI Responses API request/replay shapes, Claude thinking-block replay, provider model defaults, retired-model migration, JSON output mode, and model-not-found hints. OpenAI and Claude request/response contracts are covered with mocked HTTP responses; live API calls require configured provider keys.
+- Expanded the unit suite to **90 tests** (427 `expect()` calls), including MCP live-refresh/reconnect/error propagation, OpenAI Responses API request/replay shapes, Claude thinking-block replay, provider model defaults, retired-model migration, JSON output mode, model-not-found hints, GitHub Actions job/log retrieval (including signed-redirect token hygiene and ANSI/OSC stripping), and CI triage orchestration/prompt limits. OpenAI and Claude request/response contracts are covered with mocked HTTP responses; live API calls require configured provider keys.
 
 ## [1.4.2] - 2026-12-29
 

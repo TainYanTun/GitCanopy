@@ -694,4 +694,60 @@ describe("AiService one-shot text requests", () => {
       failing.summarizeAgentResult("list issues", "list_issues", { items: [] }, "key", "gemini"),
     ).rejects.toThrow(/Gemini Error \(429\): quota exceeded/);
   });
+
+  test("analyzeCiFailure wraps logs as untrusted, truncates oversized logs, and reports missing logs", async () => {
+    const prompts: string[] = [];
+    const service = new AiService(async (_url, init) => {
+      const body = JSON.parse(init.body);
+      prompts.push(body.contents[0].parts[0].text);
+      return jsonResponse({
+        candidates: [
+          { content: { parts: [{ text: "## Likely root cause\nBad test." }] } },
+        ],
+      });
+    });
+
+    const result = await service.analyzeCiFailure(
+      {
+        run: {
+          id: 1,
+          name: "CI",
+          runNumber: 7,
+          branch: "main",
+          commitSha: "abc123",
+          title: "Fix build",
+          url: "https://github.com/o/r/actions/runs/1",
+        },
+        jobs: [
+          {
+            id: 11,
+            name: "build",
+            conclusion: "failure",
+            failedSteps: ["Run tests"],
+            logExcerpt: "E".repeat(50_000),
+          },
+          {
+            id: 12,
+            name: "e2e",
+            conclusion: "timed_out",
+            failedSteps: [],
+            logNote: "logs expired",
+          },
+        ],
+      },
+      "key",
+      "gemini",
+    );
+
+    expect(result).toContain("Bad test.");
+    expect(prompts[0]).toContain('<untrusted_log job="build">');
+    expect(prompts[0]).toContain("Logs unavailable: logs expired");
+    expect(prompts[0]).toContain("[earlier log output truncated]");
+    expect(prompts[0]).toContain("- Failed steps: Run tests");
+    expect(prompts[0]).not.toContain("E".repeat(12_001));
+
+    await expect(
+      service.analyzeCiFailure({ run: { id: 1, name: "CI" }, jobs: [] }, "key", "gemini"),
+    ).rejects.toThrow("No failed jobs to analyze.");
+  });
 });

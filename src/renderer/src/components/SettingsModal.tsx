@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useLayoutEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import { AppSettings } from "@shared/types";
 import {
   CLAUDE_MODEL_OPTIONS,
@@ -35,6 +36,8 @@ interface ModelPickerProps {
   onChange: (value: string) => void;
 }
 
+const MODEL_MENU_MAX_HEIGHT = 256;
+
 /**
  * Editable dropdown for AI model IDs: looks and behaves like the app's other
  * selects, while still allowing any custom model ID to be typed.
@@ -48,7 +51,15 @@ const ModelPicker: React.FC<ModelPickerProps> = ({
 }) => {
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
+  const [menuPosition, setMenuPosition] = useState<{
+    left: number;
+    width: number;
+    maxHeight: number;
+    top?: number;
+    bottom?: number;
+  } | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const listId = `${id}-listbox`;
 
@@ -56,14 +67,69 @@ const ModelPicker: React.FC<ModelPickerProps> = ({
     if (!open) return;
 
     const handleMouseDown = (event: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
-        setOpen(false);
-        setFilter("");
+      const target = event.target as Node;
+      if (
+        containerRef.current?.contains(target) ||
+        menuRef.current?.contains(target)
+      ) {
+        return;
       }
+      setOpen(false);
+      setFilter("");
     };
 
     document.addEventListener("mousedown", handleMouseDown);
     return () => document.removeEventListener("mousedown", handleMouseDown);
+  }, [open]);
+
+  // Render the menu in a portal with fixed positioning so the Settings panel's
+  // scroll container cannot clip it; flip above the input when space is tight.
+  useLayoutEffect(() => {
+    if (!open) {
+      setMenuPosition(null);
+      return;
+    }
+
+    const updatePosition = () => {
+      const input = inputRef.current;
+      if (!input) return;
+      const rect = input.getBoundingClientRect();
+      const gap = 4;
+      const viewportPadding = 8;
+      const spaceBelow =
+        window.innerHeight - rect.bottom - gap - viewportPadding;
+      const spaceAbove = rect.top - gap - viewportPadding;
+      const openUpward = spaceBelow < 180 && spaceAbove > spaceBelow;
+      const available = Math.max(96, openUpward ? spaceAbove : spaceBelow);
+      const maxHeight = Math.min(MODEL_MENU_MAX_HEIGHT, available);
+
+      setMenuPosition({
+        left: Math.max(
+          viewportPadding,
+          Math.min(rect.left, window.innerWidth - rect.width - viewportPadding),
+        ),
+        width: rect.width,
+        maxHeight,
+        ...(openUpward
+          ? { bottom: window.innerHeight - rect.top + gap }
+          : { top: rect.bottom + gap }),
+      });
+    };
+
+    updatePosition();
+    window.addEventListener("resize", updatePosition);
+    window.addEventListener("scroll", updatePosition, true);
+    return () => {
+      window.removeEventListener("resize", updatePosition);
+      window.removeEventListener("scroll", updatePosition, true);
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    menuRef.current
+      ?.querySelector<HTMLElement>('[aria-selected="true"]')
+      ?.scrollIntoView({ block: "nearest" });
   }, [open]);
 
   const close = () => {
@@ -141,57 +207,71 @@ const ModelPicker: React.FC<ModelPickerProps> = ({
         </button>
       </div>
 
-      {open && (
-        <div
-          id={listId}
-          role="listbox"
-          className="absolute z-50 mt-1 max-h-56 w-full overflow-y-auto rounded border border-zed-border bg-zed-bg py-1 shadow-lg dark:border-zed-dark-border dark:bg-zed-dark-surface"
-        >
-          {visibleOptions.length > 0 ? (
-            visibleOptions.map((option) => {
-              const selected = value === option.id;
-              return (
-                <button
-                  key={option.id}
-                  type="button"
-                  role="option"
-                  aria-selected={selected}
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => {
-                    onChange(option.id);
-                    close();
-                  }}
-                  className={`flex w-full items-center justify-between gap-3 px-3 py-1.5 text-left hover:bg-zed-element dark:hover:bg-zed-dark-element ${
-                    selected ? "bg-zed-element dark:bg-zed-dark-element" : ""
-                  }`}
-                >
-                  <span className="min-w-0">
-                    <span
-                      className={`block truncate text-xs ${
-                        selected
-                          ? "font-medium text-zed-accent dark:text-zed-dark-accent"
-                          : ""
-                      }`}
-                    >
-                      {option.label}
+      {open &&
+        menuPosition &&
+        createPortal(
+          <div
+            ref={menuRef}
+            id={listId}
+            role="listbox"
+            style={{
+              position: "fixed",
+              left: menuPosition.left,
+              width: menuPosition.width,
+              maxHeight: menuPosition.maxHeight,
+              ...(menuPosition.top !== undefined
+                ? { top: menuPosition.top }
+                : { bottom: menuPosition.bottom }),
+            }}
+            onWheel={(event) => event.stopPropagation()}
+            className="z-[100] overflow-y-auto overscroll-contain rounded border border-zed-border bg-zed-bg py-1 shadow-lg dark:border-zed-dark-border dark:bg-zed-dark-surface"
+          >
+            {visibleOptions.length > 0 ? (
+              visibleOptions.map((option) => {
+                const selected = value === option.id;
+                return (
+                  <button
+                    key={option.id}
+                    type="button"
+                    role="option"
+                    aria-selected={selected}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => {
+                      onChange(option.id);
+                      close();
+                    }}
+                    className={`flex w-full items-center justify-between gap-3 px-3 py-1.5 text-left hover:bg-zed-element dark:hover:bg-zed-dark-element ${
+                      selected ? "bg-zed-element dark:bg-zed-dark-element" : ""
+                    }`}
+                  >
+                    <span className="min-w-0">
+                      <span
+                        className={`block truncate text-xs ${
+                          selected
+                            ? "font-medium text-zed-accent dark:text-zed-dark-accent"
+                            : ""
+                        }`}
+                      >
+                        {option.label}
+                      </span>
+                      <span className="block truncate font-mono text-[10px] text-zed-muted dark:text-zed-dark-muted">
+                        {option.id}
+                      </span>
                     </span>
-                    <span className="block truncate font-mono text-[10px] text-zed-muted dark:text-zed-dark-muted">
-                      {option.id}
-                    </span>
-                  </span>
-                  {selected && (
-                    <span className="text-[10px] text-zed-accent dark:text-zed-dark-accent">✓</span>
-                  )}
-                </button>
-              );
-            })
-          ) : (
-            <div className="px-3 py-2 text-[10px] text-zed-muted dark:text-zed-dark-muted">
-              Press Enter to use &quot;{value.trim() || defaultValue}&quot; as a custom model ID.
-            </div>
-          )}
-        </div>
-      )}
+                    {selected && (
+                      <span className="text-[10px] text-zed-accent dark:text-zed-dark-accent">✓</span>
+                    )}
+                  </button>
+                );
+              })
+            ) : (
+              <div className="px-3 py-2 text-[10px] text-zed-muted dark:text-zed-dark-muted">
+                Press Enter to use &quot;{value.trim() || defaultValue}&quot; as a custom model ID.
+              </div>
+            )}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 };

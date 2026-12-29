@@ -2,6 +2,20 @@
 
 This document tracks the features and fixes implemented in the GitCanopy codebase.
 
+## [2026-12-29] - GitHub Actions Triage & Picker Scroll (post-v1.4.2)
+
+### Features
+
+- **Run details in the Actions view:** `GitHubService.getWorkflowRunJobs` fetches `/actions/runs/{id}/jobs`; `WorkflowRuns` expands runs inline to show jobs and steps with status, duration, and failed-step highlighting. The row exposes separate buttons for opening the run on GitHub, expanding jobs, and (for failed runs) starting triage. Loading indicators are delayed by 220 ms so fast responses do not flash.
+- **CI failure triage with Mycelia:** new `CiTriageService` selects up to three failed/timed-out jobs, fetches each job log on demand, tolerates per-job log failures, and passes bounded excerpts (12k chars/job, 30k total) to `AiService.analyzeCiFailure`. Logs are wrapped in `<untrusted_log>` blocks with an explicit instruction to ignore embedded commands; output is rendered as Markdown in an analysis modal that shows per-job failed steps and whether logs were included. New IPC channels: `get-workflow-run-jobs`, `analyze-workflow-failure`.
+- **Safe log download:** `GitHubService.getWorkflowJobLogs` requests the API endpoint with `redirect: "manual"`, follows only `https` redirect locations, and never forwards the GitHub token to the signed download URL. Logs are stripped of ANSI/OSC control sequences, NULs, and trimmed to the last 200k chars.
+- **Settings model dropdown scroll:** `ModelPicker` now portals its menu to `document.body` with fixed positioning computed from the input rect, flips upward when below-space is tight, caps height to viewport space, repositions on scroll/resize, and scrolls the selected option into view.
+
+### Testing
+
+- Added `github-service.test.ts` (job/step mapping, invalid run IDs, token/remote requirements, redirect token hygiene, ANSI/OSC stripping, tail truncation, expired/missing/insecure logs), `ci-triage-service.test.ts` (failed-job filtering, per-job log failure fallback, job cap, empty logs, no failed jobs), and an `analyzeCiFailure` prompt-limit/untrusted-wrapper test in `ai-service.test.ts`.
+- Suite now has **90 tests / 427 `expect()` calls**; `type-check`, `lint:js`, `build`, and `git diff --check` pass.
+
 ## [2026-12-29] - OpenAI & Claude Provider Audit (post-v1.4.2)
 
 ### Findings
