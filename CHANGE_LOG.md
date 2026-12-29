@@ -3,7 +3,7 @@
 ### GitHub Actions
 - **In-app run details:** expand any workflow run to load its jobs and steps from GitHub, with status icons, durations, failed-step highlighting, and per-job “open logs on GitHub” links. Clicking a run no longer redirects straight to the browser.
 - **CI failure triage with Mycelia:** failed or timed-out runs now offer an **Analyze** action that fetches failed job logs on demand (up to 3 jobs), wraps them as untrusted evidence with size caps, and returns a Markdown root-cause report with failed steps and log availability shown per job. Raw logs stay on GitHub; the GitHub token is never forwarded to signed log download URLs.
-- **Settings model dropdown sizing:** model pickers now render in a portal with fixed positioning, flip above the input when space is tight, and scroll within the available viewport instead of being clipped by the Settings panel.
+- **Settings model dropdown sizing:** model pickers now render in a portal with fixed positioning that grows to fit every option, flip above the input when space is tight, and scroll only when the viewport itself is too short instead of being clipped by the Settings panel.
 
 ### AI Providers
 - **OpenAI now uses the Responses API:** switched from the retired Chat Completions defaults to `/v1/responses` (`store: false`, `include: ["reasoning.encrypted_content"]`). Multi-step tool calls replay the model's reasoning and `function_call` items with each `function_call_output`, and JSON-output features use `text.format`.

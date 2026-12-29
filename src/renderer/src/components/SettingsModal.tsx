@@ -36,8 +36,6 @@ interface ModelPickerProps {
   onChange: (value: string) => void;
 }
 
-const MODEL_MENU_MAX_HEIGHT = 256;
-
 /**
  * Editable dropdown for AI model IDs: looks and behaves like the app's other
  * selects, while still allowing any custom model ID to be typed.
@@ -100,8 +98,9 @@ const ModelPicker: React.FC<ModelPickerProps> = ({
         window.innerHeight - rect.bottom - gap - viewportPadding;
       const spaceAbove = rect.top - gap - viewportPadding;
       const openUpward = spaceBelow < 180 && spaceAbove > spaceBelow;
-      const available = Math.max(96, openUpward ? spaceAbove : spaceBelow);
-      const maxHeight = Math.min(MODEL_MENU_MAX_HEIGHT, available);
+      // Let the menu grow to show every option; only constrain it to the actual
+      // viewport space (and scroll) when the window itself is too short.
+      const maxHeight = Math.max(96, openUpward ? spaceAbove : spaceBelow);
 
       setMenuPosition({
         left: Math.max(
