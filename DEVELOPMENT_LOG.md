@@ -2,6 +2,21 @@
 
 This document tracks the features and fixes implemented in the GitCanopy codebase.
 
+## [2026-12-29] - v1.5.0 Release Preparation
+
+### Audit & Polish
+
+- Reviewed the full `v1.4.2..main` diff (Actions triage/inline logs, provider modernization, MCP refresh, model picker) for edge cases.
+- GitHub job-log redirects now resolve relative locations against the API endpoint before enforcing `https` and fetching without the token; added a regression test.
+- The Settings model picker dismisses itself if the field scrolls out of view rather than leaving the fixed menu detached; inline log preformatted text wraps long tokens and hides horizontal overflow.
+- Final verification: **91 tests / 430 `expect()` calls**, `bun run type-check`, `bun run lint:js`, `bun run lint:css`, `bun run build`, and `git diff --check` all pass. Full feature run previously passed on CI (`52514048683` on `main`) and live triage on run `52513712686` (branch `demo/ci-triage-failure`).
+
+### Release Metadata
+
+- Bumped `package.json` to `1.5.0` (minor: new MCP refresh, provider support, inline Actions logs, and CI triage).
+- Moved `CHANGE_LOG.md` from Unreleased to `[1.5.0] - 2026-12-29`; aligned `README.md`, `documentation.md`, `SUBMISSION.md`, and `setup.md` to v1.5.0 and 91 tests.
+- No tag or GitHub release created yet; publishing remains gated on explicit request.
+
 ## [2026-12-29] - CI Verification & Live Triage Trial (post-v1.4.2)
 
 - Added `.github/workflows/ci.yml`: runs `bun install --frozen-lockfile`, `bun test`, `bun run type-check`, `bun run lint:js`, and `bun run build` on pushes to `main` and pull requests. A manual `workflow_dispatch` boolean input `simulate_failure` adds a deliberately failing step at the end so CI failure triage can be demoed on demand without breaking `main`.

@@ -38,7 +38,7 @@ Mycelia is built on the **Model Context Protocol**, an open standard that allows
 - **Guardrails:** MCP calls time out after 45 seconds by default (`GITCANOPY_MCP_TIMEOUT_MS` overrides this), AI requests time out after 120 seconds with retries/backoff on `429`/`503`, and the Stop control cancels an in-flight turn between steps or during a request.
 
 ### 2. GitLab Agent Integration
-Version 1.3.0 introduced native support for **GitLab**; v1.4.0 added the bounded multi-step agent loop, persisted chat history, and resilience guardrails. v1.4.1 improved AI error reporting and response parsing; v1.4.2 updates the Gemini model catalog and Gemini 3 tool-call handling, and hardens renderer, IPC, Git, and credential boundaries. By linking your account, Mycelia becomes your personal GitLab operator:
+Version 1.3.0 introduced native support for **GitLab**; v1.4.0 added the bounded multi-step agent loop, persisted chat history, and resilience guardrails. v1.4.1 improved AI error reporting and response parsing; v1.4.2 updated the Gemini model catalog and Gemini 3 tool-call handling, and hardened renderer, IPC, Git, and credential boundaries. **v1.5.0** adds real MCP refresh, OpenAI Responses API and Claude thinking-block support with retired-model migration, inline GitHub Actions job logs and step details, and Mycelia CI failure triage. By linking your account, Mycelia becomes your personal GitLab operator:
 - **Issue Management:** Query, create, and comment on issues without leaving the app.
 - **Merge Requests:** Inspect MR status, review changes, and manage approvals.
 - **CI/CD Control:** Trigger pipelines and monitor build status via natural language.
@@ -76,7 +76,7 @@ bun run lint:js
 bun run build
 ```
 
-Coverage includes: settings validation (window state, credentials, model/provider, retired-model migration), AI model selection and request retries/timeouts/cancellation, Gemini/OpenAI/Claude agent cycles and empty/malformed responses, OpenAI Responses API tool/reasoning replay, Claude thinking-block/tool-result replay, MCP tool registry collisions, tool-call timeouts, package pinning and live refresh/reconnect, the bounded agent loop and step trace, direct `@tool` parsing, GitHub Actions job/log retrieval (redirect token hygiene, ANSI/OSC stripping, truncation), CI triage orchestration and prompt limits, raw Git command flag blocking, Git ref validation, clone-name sanitization, symlink-safe path containment, commit/branch classification, and per-repository chat-history persistence (90 tests). OpenAI and Claude contracts are covered with mocked HTTP responses; live calls require configured provider keys.
+Coverage includes: settings validation (window state, credentials, model/provider, retired-model migration), AI model selection and request retries/timeouts/cancellation, Gemini/OpenAI/Claude agent cycles and empty/malformed responses, OpenAI Responses API tool/reasoning replay, Claude thinking-block/tool-result replay, MCP tool registry collisions, tool-call timeouts, package pinning and live refresh/reconnect, the bounded agent loop and step trace, direct `@tool` parsing, GitHub Actions job/log retrieval (redirect token hygiene, ANSI/OSC stripping, truncation), CI triage orchestration and prompt limits, raw Git command flag blocking, Git ref validation, clone-name sanitization, symlink-safe path containment, commit/branch classification, and per-repository chat-history persistence (91 tests). OpenAI and Claude contracts are covered with mocked HTTP responses; live calls require configured provider keys.
 
 ## 🏗 Architecture Overview
 
@@ -164,7 +164,7 @@ When a merge conflict occurs:
 - **Push to Remote:** One-click synchronization with your remote server when your local branch is ahead.
 
 ### 3. CI/CD & Insights
-- **GitHub Actions Explorer:** Live monitoring of CI/CD pipelines with real-time status updates and manual refresh capability. Expand any run to inspect jobs and steps in-app, open job logs on GitHub, or run **Mycelia CI Triage** on failed runs to get a root-cause report from the failed job logs.
+- **GitHub Actions Explorer:** Live monitoring of CI/CD pipelines with real-time status updates and manual refresh capability. Expand any run to inspect jobs, steps, and inline job logs in-app (full log on GitHub), or run **Mycelia CI Triage** on failed runs to get a root-cause report from the failed job logs.
 - **Stash Gallery:** A visual interface for managing git stashes, featuring an **Expandable Preview** to inspect affected files before applying.
 - **Team Metrics:** Analyze contributor impact, commit frequency, and activity over time.
 - **Hotspots:** Identify high-churn files that are frequently modified.
@@ -231,5 +231,5 @@ When a merge conflict occurs:
 ## 🎨 Philosophy
 GitCanopy is built on the principle of **"Developer First"** and prioritize speed and data density over decorative UI elements. Every pixel should serve a functional purpose.
 
-**Build Version:** 1.4.2 Stable
+**Build Version:** 1.5.0 Stable
 **Platform:** macOS / Windows / Linux

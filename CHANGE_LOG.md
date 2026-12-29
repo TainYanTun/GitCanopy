@@ -1,9 +1,11 @@
-## [Unreleased]
+## [1.5.0] - 2026-12-29
 
 ### GitHub Actions
 - **In-app run details and logs:** expand any workflow run to load its jobs, steps, and job logs directly from GitHub. Each job uses the full card width with steps on the left and a monospace log panel on the right (tail of long logs kept inline, full log on GitHub). Status icons, durations, and failed-step highlighting are included; clicking a run no longer redirects straight to the browser.
 - **CI failure triage with Mycelia:** failed or timed-out runs now offer an **Analyze** action that fetches failed job logs on demand (up to 3 jobs), wraps them as untrusted evidence with size caps, and returns a Markdown root-cause report with failed steps and log availability shown per job. Raw logs stay on GitHub; the GitHub token is never forwarded to signed log download URLs.
-- **Settings model dropdown sizing:** model pickers now render in a portal with fixed positioning that grows to fit every option, flip above the input when space is tight, and scroll only when the viewport itself is too short instead of being clipped by the Settings panel.
+- **Settings model dropdown sizing:** model pickers now render in a portal with fixed positioning that grows to fit every option, flip above the input when space is tight, dismiss if the field scrolls out of view, and scroll only when the viewport itself is too short instead of being clipped by the Settings panel.
+- **Log redirect and wrapping polish:** GitHub job-log redirects accept relative or absolute `https` locations (token never forwarded), and inline log output wraps long unbroken lines without horizontal overflow.
+- **CI verification workflow:** `.github/workflows/ci.yml` runs frozen install, unit tests, type-check, lint, and build on `main` and pull requests, with a manual `simulate_failure` input for demoing CI triage on demand.
 
 ### AI Providers
 - **OpenAI now uses the Responses API:** switched from the retired Chat Completions defaults to `/v1/responses` (`store: false`, `include: ["reasoning.encrypted_content"]`). Multi-step tool calls replay the model's reasoning and `function_call` items with each `function_call_output`, and JSON-output features use `text.format`.
@@ -17,7 +19,7 @@
 - **MCP Refresh now performs a real refresh:** The Refresh button re-runs `tools/list` on a live MCP connection or reconnects GitLab using saved credentials when the server is not running, instead of only re-reading cached state. Refresh failures are shown inline in the panel.
 - **MCP refresh UI no longer flashes skeletons:** Existing servers and tools stay visible while refreshing; the button shows a spinner and disables duplicate clicks, reopening the panel refreshes silently, and stale responses cannot overwrite newer results.
 - **Failed MCP handshakes no longer look connected:** Initialization or tool-discovery failures now disconnect the half-started process and return an error to the UI.
-- Expanded the unit suite to **90 tests** (427 `expect()` calls), including MCP live-refresh/reconnect/error propagation, OpenAI Responses API request/replay shapes, Claude thinking-block replay, provider model defaults, retired-model migration, JSON output mode, model-not-found hints, GitHub Actions job/log retrieval (including signed-redirect token hygiene and ANSI/OSC stripping), and CI triage orchestration/prompt limits. OpenAI and Claude request/response contracts are covered with mocked HTTP responses; live API calls require configured provider keys.
+- Expanded the unit suite to **91 tests** (430 `expect()` calls), including MCP live-refresh/reconnect/error propagation, OpenAI Responses API request/replay shapes, Claude thinking-block replay, provider model defaults, retired-model migration, JSON output mode, model-not-found hints, GitHub Actions job/log retrieval (including signed and relative redirect token hygiene, ANSI/OSC stripping, and truncation), and CI triage orchestration/prompt limits. OpenAI and Claude request/response contracts are covered with mocked HTTP responses; live API calls require configured provider keys.
 
 ## [1.4.2] - 2026-12-29
 

@@ -209,13 +209,14 @@ bun install
 
 ## 🎯 Current State Summary
 
-GitCanopy v1.4.2 is a complete, packaged Electron application featuring:
+GitCanopy v1.5.0 is a complete, packaged Electron application featuring:
 
 ✅ **Railway commit graph** with lane-persistent layout and virtualized rendering
 ✅ **Full Git workflow:** staging, commits, branches, stashes, conflict resolution, push/pull, reflog
 ✅ **AI integration** (Gemini, OpenAI, Claude): commit messages, code review, security audit, conflict resolution, natural-language Git commands
 ✅ **Mycelia agent:** bounded multi-step MCP tool loop (max 5 steps), visible per-step trace, cancellation and timeouts, persisted per-repository chat history
 ✅ **GitLab integration:** issues, merge requests, pipelines via the GitLab MCP server, plus self-hosted GitLab support
+✅ **GitHub Actions:** inline job logs and step details, plus Mycelia CI failure triage on failed runs
 ✅ **Security:** encrypted token storage (`safeStorage`), validated repository/clone path handling with symlink containment, hardened raw-command/ref guards, strict CSP and URL checks, sensitive-file staging guard
 
 See [README.md](README.md), [documentation.md](documentation.md), and [CHANGE_LOG.md](CHANGE_LOG.md) for details.

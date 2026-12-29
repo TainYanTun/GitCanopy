@@ -7,7 +7,7 @@
 **Stop managing Git. Start engineering.** 
 GitCanopy combines high-performance visualization with a cognitive AI engine to automate commit hygiene, resolve complex conflicts, and audit code quality in real-time.
 
-[![Version](https://img.shields.io/badge/version-1.4.2_Stable-1f2937?style=flat&logo=git)](https://github.com/TainYanTun/GitCanopy/releases)
+[![Version](https://img.shields.io/badge/version-1.5.0_Stable-1f2937?style=flat&logo=git)](https://github.com/TainYanTun/GitCanopy/releases)
 [![AI Engine](https://img.shields.io/badge/AI-Gemini%20%7C%20OpenAI%20%7C%20Claude-7c3aed?style=flat)](documentation.md)
 [![Build](https://img.shields.io/badge/build-passing-success?style=flat)](https://github.com/TainYanTun/GitCanopy/actions)
 [![License](https://img.shields.io/badge/license-MIT-blue?style=flat)](LICENSE)
@@ -50,7 +50,7 @@ History is a living thing. Use the **Time Machine** scrubber to travel back to a
     - **Railway-Style Graph:** Lane-persistent commit graphs with semantic coloring.
     - **Precision Multi-selection (V):** Marquee-style bulk selection for squashing and hash copying.
     - **Git Time Machine:** Interactive historical scrubber to visualize repo evolution over time.
-- **Actions Explorer:** Real-time GitHub Actions monitoring with instant sync and branch filtering. Expand runs to inspect jobs/steps inline, open job logs on GitHub, or run **Mycelia CI Triage** on failed runs for a root-cause report.
+- **Actions Explorer:** Real-time GitHub Actions monitoring with instant sync and branch filtering. Expand a run to inspect jobs/steps and job logs inline (full log on GitHub), or run **Mycelia CI Triage** on failed runs for a root-cause report with suggested fixes.
 - **Professional Performance:** 60FPS virtualized rendering and background worker-powered layouts.
 - **Seamless Workflow:** Atomic staging, high-fidelity diffs, and integrated remote synchronization.
 - **Deep Insights:** Contributor metrics, file hotspots, and a visual stash gallery with file previews.
@@ -98,7 +98,7 @@ GitCanopy leverages a modern, type-safe stack designed for security, performance
 
 ### 🍄 Mycelia & MCP (Model Context Protocol)
 
-GitCanopy v1.3.0 introduced **Mycelia**, an agentic core built on the [Model Context Protocol](https://modelcontextprotocol.io). v1.4.0 hardened the agent loop and state layer; v1.4.1 made one-shot AI features surface real provider errors and handle multi-part Gemini responses; v1.4.2 updates the default Gemini model, migrates retired saved models, replays Gemini 3 thought signatures in multi-step tool calls, and hardens the renderer, IPC, Git, and credential boundaries. Post-v1.4.2 work on `main` adds real MCP refresh, delayed loading indicators that do not flash on fast operations, and current OpenAI/Claude model support (OpenAI Responses API, Claude thinking-block replay, and retired-model migration for all providers).
+GitCanopy v1.3.0 introduced **Mycelia**, an agentic core built on the [Model Context Protocol](https://modelcontextprotocol.io). v1.4.0 hardened the agent loop and state layer; v1.4.1 made one-shot AI features surface real provider errors and handle multi-part Gemini responses; v1.4.2 updated the Gemini model catalog, replayed Gemini 3 thought signatures in multi-step tool calls, and hardened the renderer, IPC, Git, and credential boundaries. **v1.5.0** adds real MCP refresh with non-flashing loading states, current OpenAI Responses API and Claude thinking-block support with retired-model migration for all providers, an upgraded GitHub Actions view with inline job logs and step details, and **Mycelia CI failure triage** for failed workflow runs.
 
 - **Native GitLab Integration:** Link your GitLab account to manage issues, merge requests, and pipelines directly from the Mycelia agent pane.
 - **Bounded Multi-Step Reasoning:** For natural-language requests, Mycelia runs a bounded tool loop (up to **5 tool steps per turn**). Each tool result is fed back to the model so it can decide the next step, and the run ends with a final answer that cannot call further tools. Works with Gemini, OpenAI (Responses API), and Claude (Messages API with thinking-block replay).
