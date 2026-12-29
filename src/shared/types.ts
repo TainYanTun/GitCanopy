@@ -544,6 +544,7 @@ export interface GitCanopyAPI {
     repoPath: string,
     runId: number,
   ) => Promise<WorkflowRunJob[]>;
+  getWorkflowJobLogs: (repoPath: string, jobId: number) => Promise<string>;
   analyzeWorkflowFailure: (
     repoPath: string,
     run: WorkflowRun,

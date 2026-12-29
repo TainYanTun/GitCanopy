@@ -1,7 +1,7 @@
 ## [Unreleased]
 
 ### GitHub Actions
-- **In-app run details:** expand any workflow run to load its jobs and steps from GitHub, with status icons, durations, failed-step highlighting, and per-job “open logs on GitHub” links. Clicking a run no longer redirects straight to the browser.
+- **In-app run details and logs:** expand any workflow run to load its jobs, steps, and job logs directly from GitHub. Each job uses the full card width with steps on the left and a monospace log panel on the right (tail of long logs kept inline, full log on GitHub). Status icons, durations, and failed-step highlighting are included; clicking a run no longer redirects straight to the browser.
 - **CI failure triage with Mycelia:** failed or timed-out runs now offer an **Analyze** action that fetches failed job logs on demand (up to 3 jobs), wraps them as untrusted evidence with size caps, and returns a Markdown root-cause report with failed steps and log availability shown per job. Raw logs stay on GitHub; the GitHub token is never forwarded to signed log download URLs.
 - **Settings model dropdown sizing:** model pickers now render in a portal with fixed positioning that grows to fit every option, flip above the input when space is tight, and scroll only when the viewport itself is too short instead of being clipped by the Settings panel.
 

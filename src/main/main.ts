@@ -826,6 +826,10 @@ class GitCanopyApp {
       this.gitService.validateRepoPath(repoPath);
       return this.githubService.getWorkflowRunJobs(repoPath, runId);
     });
+    ipcMain.handle("get-workflow-job-logs", async (_, repoPath: string, jobId: number) => {
+      this.gitService.validateRepoPath(repoPath);
+      return this.githubService.getWorkflowJobLogs(repoPath, jobId);
+    });
     ipcMain.handle("analyze-workflow-failure", async (_, repoPath: string, run: any) => {
       this.gitService.validateRepoPath(repoPath);
       const { provider, apiKey, model } = await this.resolveAiConfig();

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import {
   WorkflowFailureAnalysis,
   WorkflowRun,
@@ -34,6 +34,13 @@ interface WorkflowRunsProps {
 
 const FAILED_CONCLUSIONS = new Set(["failure", "timed_out", "action_required"]);
 const LOADING_UI_DELAY_MS = 220;
+const MAX_AUTO_LOG_JOBS = 6;
+const MAX_INLINE_LOG_CHARS = 24_000;
+
+type JobLogState =
+  | { status: "loading" }
+  | { status: "ready"; text: string }
+  | { status: "error"; message: string };
 
 function isFailedConclusion(conclusion: string | null | undefined): boolean {
   return Boolean(conclusion && FAILED_CONCLUSIONS.has(conclusion));
@@ -54,6 +61,99 @@ function formatRunDuration(start?: string, end?: string): string {
   if (totalSeconds < 60) return `${totalSeconds}s`;
   return `${Math.floor(totalSeconds / 60)}m ${totalSeconds % 60}s`;
 }
+
+const JobLogPanel: React.FC<{
+  job: WorkflowRunJob;
+  state?: JobLogState;
+  onLoad: () => void;
+}> = ({ job, state, onLoad }) => {
+  const [showLoading, setShowLoading] = useState(false);
+
+  useEffect(() => {
+    if (state?.status !== "loading") {
+      setShowLoading(false);
+      return;
+    }
+    const timer = setTimeout(() => setShowLoading(true), LOADING_UI_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [state?.status]);
+
+  const inProgress = job.status !== "completed";
+  const canAutoLoad = !state && !inProgress;
+
+  return (
+    <div className="min-w-0 flex flex-col">
+      <div className="flex items-center justify-between gap-2 px-3 py-1.5 border-b border-zed-border/30 dark:border-zed-dark-border/30">
+        <span className="text-[9px] font-bold uppercase tracking-widest text-zed-muted dark:text-zed-dark-muted">
+          Log output
+        </span>
+        <span className="flex items-center gap-2 text-[9px] font-mono text-zed-muted dark:text-zed-dark-muted opacity-70">
+          {state?.status === "ready" && state.text.length > 0
+            ? `${state.text.length.toLocaleString()} chars`
+            : null}
+          {canAutoLoad && (
+            <button
+              type="button"
+              onClick={onLoad}
+              className="font-sans font-bold uppercase tracking-wider hover:text-zed-text dark:hover:text-zed-dark-text transition-colors"
+            >
+              Load log
+            </button>
+          )}
+        </span>
+      </div>
+      <div className="px-3 py-2 max-h-72 overflow-y-auto">
+        {state?.status === "loading" ? (
+          showLoading ? (
+            <span className="inline-flex items-center gap-2 text-[10px] font-mono text-zed-muted dark:text-zed-dark-muted">
+              <SyncOutlined spin className="text-[10px]" />
+              Loading job log...
+            </span>
+          ) : null
+        ) : state?.status === "error" ? (
+          <span className="text-[10px] text-red-500 break-words">
+            {state.message}{" "}
+            <button
+              type="button"
+              onClick={onLoad}
+              className="underline hover:opacity-80"
+            >
+              Retry
+            </button>
+          </span>
+        ) : state?.status === "ready" ? (
+          state.text.trim() ? (
+            <>
+              {state.text.length > MAX_INLINE_LOG_CHARS && (
+                <div className="mb-1 text-[9px] font-mono uppercase tracking-wider text-zed-muted dark:text-zed-dark-muted opacity-70">
+                  Showing the last {MAX_INLINE_LOG_CHARS.toLocaleString()} of{" "}
+                  {state.text.length.toLocaleString()} characters
+                </div>
+              )}
+              <pre className="m-0 whitespace-pre-wrap break-words font-mono text-[10px] leading-relaxed text-zed-text dark:text-zed-dark-text opacity-80">
+                {state.text.length > MAX_INLINE_LOG_CHARS
+                  ? state.text.slice(-MAX_INLINE_LOG_CHARS)
+                  : state.text}
+              </pre>
+            </>
+          ) : (
+            <span className="text-[10px] text-zed-muted dark:text-zed-dark-muted opacity-70">
+              No log output was recorded for this job.
+            </span>
+          )
+        ) : inProgress ? (
+          <span className="text-[10px] text-zed-muted dark:text-zed-dark-muted opacity-70">
+            Log output will appear when this job finishes.
+          </span>
+        ) : (
+          <span className="text-[10px] text-zed-muted dark:text-zed-dark-muted opacity-70">
+            Log not loaded. Use “Load log” above or open it on GitHub.
+          </span>
+        )}
+      </div>
+    </div>
+  );
+};
 
 export const WorkflowRuns: React.FC<WorkflowRunsProps> = ({
   repoPath,
@@ -77,6 +177,9 @@ export const WorkflowRuns: React.FC<WorkflowRunsProps> = ({
   const [jobsLoadingRunId, setJobsLoadingRunId] = useState<number | null>(null);
   const [showJobsLoading, setShowJobsLoading] = useState(false);
   const [jobsErrors, setJobsErrors] = useState<Record<number, string>>({});
+  const [jobLogs, setJobLogs] = useState<Record<number, JobLogState>>({});
+  const jobLogRequestsRef = useRef<Set<number>>(new Set());
+  const jobLogsLoadedRef = useRef<Set<number>>(new Set());
   const [analyzingRunId, setAnalyzingRunId] = useState<number | null>(null);
   const [showAnalyzeLoading, setShowAnalyzeLoading] = useState(false);
   const [analysisRun, setAnalysisRun] = useState<WorkflowRun | null>(null);
@@ -107,6 +210,9 @@ export const WorkflowRuns: React.FC<WorkflowRunsProps> = ({
     setJobsByRun({});
     setJobsErrors({});
     setJobsLoadingRunId(null);
+    setJobLogs({});
+    jobLogRequestsRef.current.clear();
+    jobLogsLoadedRef.current.clear();
     setAnalyzingRunId(null);
     setAnalysisRun(null);
     setAnalysisResult(null);
@@ -269,6 +375,36 @@ export const WorkflowRuns: React.FC<WorkflowRunsProps> = ({
     return <WarningOutlined className="text-yellow-500" />;
   };
 
+  const loadJobLogs = async (jobId: number) => {
+    if (
+      jobLogRequestsRef.current.has(jobId) ||
+      jobLogsLoadedRef.current.has(jobId)
+    ) {
+      return;
+    }
+    jobLogRequestsRef.current.add(jobId);
+    setJobLogs((prev) => ({ ...prev, [jobId]: { status: "loading" } }));
+    try {
+      const text = await window.gitcanopyAPI.getWorkflowJobLogs(
+        repoPath,
+        jobId,
+      );
+      jobLogsLoadedRef.current.add(jobId);
+      setJobLogs((prev) => ({ ...prev, [jobId]: { status: "ready", text } }));
+    } catch (error) {
+      const message = getErrorMessage(error, "Failed to load job log.");
+      setJobLogs((prev) => ({
+        ...prev,
+        [jobId]: { status: "error", message },
+      }));
+      if (message.includes("401") || message.includes("Unauthorized")) {
+        setIsAuthError(true);
+      }
+    } finally {
+      jobLogRequestsRef.current.delete(jobId);
+    }
+  };
+
   const loadJobs = async (runId: number) => {
     const hasCached = Boolean(jobsByRun[runId]);
     if (!hasCached) setJobsLoadingRunId(runId);
@@ -281,6 +417,12 @@ export const WorkflowRuns: React.FC<WorkflowRunsProps> = ({
     try {
       const jobs = await window.gitcanopyAPI.getWorkflowRunJobs(repoPath, runId);
       setJobsByRun((prev) => ({ ...prev, [runId]: jobs }));
+      jobs
+        .filter((job) => job.status === "completed")
+        .slice(0, MAX_AUTO_LOG_JOBS)
+        .forEach((job) => {
+          void loadJobLogs(job.id);
+        });
     } catch (error) {
       const message = getErrorMessage(error, "Failed to load workflow jobs.");
       if (hasCached) {
@@ -704,7 +846,7 @@ export const WorkflowRuns: React.FC<WorkflowRunsProps> = ({
                       </div>
 
                       {isExpanded && (
-                        <div className="px-6 pt-3 pb-4 pl-16 bg-zed-element/10 dark:bg-zed-dark-element/10 border-t border-zed-border/20 dark:border-zed-dark-border/20">
+                        <div className="px-6 pt-3 pb-4 bg-zed-element/10 dark:bg-zed-dark-element/10 border-t border-zed-border/20 dark:border-zed-dark-border/20">
                           {jobsLoadingRunId === run.id ? (
                             showJobsLoading ? (
                               <div className="flex items-center gap-2 py-3 text-[10px] font-mono uppercase tracking-wider text-zed-muted dark:text-zed-dark-muted">
@@ -761,41 +903,63 @@ export const WorkflowRuns: React.FC<WorkflowRunsProps> = ({
                                       </button>
                                     )}
                                   </div>
-                                  {job.steps.length > 0 && (
-                                    <div className="border-t border-zed-border/30 dark:border-zed-dark-border/30 px-3 py-1.5 flex flex-col gap-1">
-                                      {job.steps.map((step, stepIndex) => {
-                                        const stepFailed = isFailedConclusion(
-                                          step.conclusion,
-                                        );
-                                        return (
-                                          <div
-                                            key={`${job.id}-${step.number}-${stepIndex}`}
-                                            className={`flex items-center gap-2 text-[10px] ${
-                                              stepFailed
-                                                ? "text-red-500 font-medium"
-                                                : "text-zed-muted dark:text-zed-dark-muted"
-                                            }`}
-                                          >
-                                            <span className="shrink-0 scale-90">
-                                              {getStatusIcon(
-                                                step.status,
+                                  <div className="grid grid-cols-1 md:grid-cols-[minmax(190px,260px)_minmax(0,1fr)] border-t border-zed-border/30 dark:border-zed-dark-border/30">
+                                    <div className="min-w-0 flex flex-col md:border-r border-zed-border/30 dark:border-zed-dark-border/30">
+                                      <div className="flex items-center justify-between gap-2 px-3 py-1.5 border-b border-zed-border/30 dark:border-zed-dark-border/30">
+                                        <span className="text-[9px] font-bold uppercase tracking-widest text-zed-muted dark:text-zed-dark-muted">
+                                          Steps
+                                        </span>
+                                        <span className="text-[9px] font-mono text-zed-muted dark:text-zed-dark-muted opacity-70">
+                                          {job.steps.length}
+                                        </span>
+                                      </div>
+                                      <div className="px-3 py-2 flex flex-col gap-1">
+                                        {job.steps.length > 0 ? (
+                                          job.steps.map((step, stepIndex) => {
+                                            const stepFailed =
+                                              isFailedConclusion(
                                                 step.conclusion,
-                                              )}
-                                            </span>
-                                            <span className="truncate flex-1">
-                                              {step.name}
-                                            </span>
-                                            <span className="font-mono opacity-60 shrink-0">
-                                              {formatRunDuration(
-                                                step.started_at,
-                                                step.completed_at,
-                                              )}
-                                            </span>
-                                          </div>
-                                        );
-                                      })}
+                                              );
+                                            return (
+                                              <div
+                                                key={`${job.id}-${step.number}-${stepIndex}`}
+                                                className={`flex items-center gap-2 text-[10px] ${
+                                                  stepFailed
+                                                    ? "text-red-500 font-medium"
+                                                    : "text-zed-muted dark:text-zed-dark-muted"
+                                                }`}
+                                              >
+                                                <span className="shrink-0 scale-90">
+                                                  {getStatusIcon(
+                                                    step.status,
+                                                    step.conclusion,
+                                                  )}
+                                                </span>
+                                                <span className="truncate flex-1">
+                                                  {step.name}
+                                                </span>
+                                                <span className="font-mono opacity-60 shrink-0">
+                                                  {formatRunDuration(
+                                                    step.started_at,
+                                                    step.completed_at,
+                                                  )}
+                                                </span>
+                                              </div>
+                                            );
+                                          })
+                                        ) : (
+                                          <span className="text-[10px] text-zed-muted dark:text-zed-dark-muted opacity-60">
+                                            No steps recorded.
+                                          </span>
+                                        )}
+                                      </div>
                                     </div>
-                                  )}
+                                    <JobLogPanel
+                                      job={job}
+                                      state={jobLogs[job.id]}
+                                      onLoad={() => void loadJobLogs(job.id)}
+                                    />
+                                  </div>
                                 </div>
                               ))}
                             </div>
